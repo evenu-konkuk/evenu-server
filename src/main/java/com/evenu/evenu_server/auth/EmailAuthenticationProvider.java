@@ -56,6 +56,10 @@ class EmailAuthenticationProvider implements AuthenticationProvider {
 		return UsernamePasswordAuthenticationToken.class.isAssignableFrom(authentication);
 	}
 
-	record LoginPrincipal(long userId, String nickname) implements Serializable {
+	record LoginPrincipal(long userId, String nickname) implements AuthenticatedUser, Serializable {
+		@Override
+		public String loginType() {
+			return "EMAIL";
+		}
 	}
 }

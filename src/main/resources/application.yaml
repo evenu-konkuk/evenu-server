@@ -21,6 +21,12 @@ spring:
       "[mail.smtp.writetimeout]": 5000
 
 evenu:
+  kakao:
+    enabled: ${KAKAO_LOGIN_ENABLED:false}
+    client-id: ${KAKAO_CLIENT_ID:}
+    client-secret: ${KAKAO_CLIENT_SECRET:}
+    redirect-uri: ${KAKAO_REDIRECT_URI:}
+    frontend-success-url: ${KAKAO_FRONTEND_SUCCESS_URL:}
   password-reset:
     frontend-url: ${PASSWORD_RESET_FRONTEND_URL:http://localhost:3000/password-reset}
     from: ${SMTP_FROM:no-reply@example.com}

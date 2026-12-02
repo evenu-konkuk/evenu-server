@@ -79,16 +79,16 @@ class AuthController {
 				UsernamePasswordAuthenticationToken.unauthenticated(body.email(), body.password()));
 		session.start(authentication, request, response);
 		LoginPrincipal principal = (LoginPrincipal) authentication.getPrincipal();
-		return new LoginResponse(principal.userId(), principal.nickname(), "EMAIL", false);
+		return new LoginResponse(principal.userId(), principal.nickname(), principal.loginType(), false);
 	}
 
 	@GetMapping("/me")
 	@Operation(summary = "현재 로그인 사용자 조회")
-	CurrentUserResponse me(@Parameter(hidden = true) @AuthenticationPrincipal LoginPrincipal principal) {
+	CurrentUserResponse me(@Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser principal) {
 		if (principal != null) {
 			return users.findById(principal.userId())
 					.map(user -> new CurrentUserResponse(true,
-							new CurrentUser(user.getId(), user.getNickname(), user.getEmail(), "EMAIL")))
+							new CurrentUser(user.getId(), user.getNickname(), user.getEmail(), principal.loginType())))
 					.orElseGet(() -> new CurrentUserResponse(false, null));
 		}
 		return new CurrentUserResponse(false, null);

@@ -24,6 +24,9 @@ public class User {
 	@Column(nullable = false)
 	private String passwordHash;
 
+	@Column(name = "kakao_user_id")
+	private Long kakaoUserId;
+
 	@Column(nullable = false)
 	private boolean termsAgreed;
 
