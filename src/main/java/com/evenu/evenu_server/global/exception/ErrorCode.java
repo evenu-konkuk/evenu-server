@@ -16,6 +16,8 @@ public enum ErrorCode {
 	MEETING_EXPIRED(HttpStatus.GONE, "만료된 약속입니다."),
 	INVALID_MEETING_STATE(HttpStatus.CONFLICT, "현재 상태에서는 약속에 참여할 수 없습니다."),
 	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "약속방에서 이미 사용 중인 닉네임입니다."),
+	ORIGIN_NOT_FOUND(HttpStatus.NOT_FOUND, "출발지를 찾을 수 없습니다."),
+	DUPLICATE_ORIGIN_LABEL(HttpStatus.CONFLICT, "이미 등록된 출발지 라벨입니다."),
 	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 
 	private final HttpStatus status;

@@ -31,10 +31,12 @@ class MeetingService {
 	private final UserRepository users;
 	private final JdbcTemplate jdbc;
 	private final SimpleJdbcInsert meetingInsert;
+	private final ParticipantOriginStore origins;
 
-	MeetingService(UserRepository users, JdbcTemplate jdbc) {
+	MeetingService(UserRepository users, JdbcTemplate jdbc, ParticipantOriginStore origins) {
 		this.users = users;
 		this.jdbc = jdbc;
+		this.origins = origins;
 		this.meetingInsert = new SimpleJdbcInsert(jdbc).withTableName("meetings").usingGeneratedKeyColumns("id")
 				.usingColumns("host_user_id", "name", "capacity", "meeting_at", "status", "invite_code");
 	}
@@ -60,6 +62,7 @@ class MeetingService {
 				INSERT INTO meeting_participants (meeting_id, user_id, label, nickname, origin_status)
 				VALUES (?, ?, 'A', ?, 'PENDING')
 				""", meetingId, host.getId(), host.getNickname());
+		origins.copyDefault(meetingId, host.getId());
 		return new CreatedMeeting(meetingId, name, WAITING, inviteCode);
 	}
 

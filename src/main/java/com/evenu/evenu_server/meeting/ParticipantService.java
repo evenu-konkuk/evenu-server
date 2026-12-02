@@ -14,7 +14,9 @@ import java.util.stream.IntStream;
 
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
+import com.evenu.evenu_server.origin.OriginLocation;
 import com.evenu.evenu_server.user.UserRepository;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.SqlParameterValue;
@@ -25,16 +27,19 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class ParticipantService {
 
-	private static final String ROOM_COLUMNS = "SELECT id, host_user_id, name, capacity, meeting_at, status FROM meetings";
+	private static final String ROOM_COLUMNS =
+			"SELECT id, host_user_id, name, capacity, meeting_at, status, needs_recalculation FROM meetings";
 	private final JdbcTemplate jdbc;
 	private final UserRepository users;
 	private final MeetingLifecycle lifecycle;
 	private final SimpleJdbcInsert participantInsert;
+	private final ParticipantOriginStore origins;
 
-	ParticipantService(JdbcTemplate jdbc, UserRepository users, MeetingLifecycle lifecycle) {
+	ParticipantService(JdbcTemplate jdbc, UserRepository users, MeetingLifecycle lifecycle, ParticipantOriginStore origins) {
 		this.jdbc = jdbc;
 		this.users = users;
 		this.lifecycle = lifecycle;
+		this.origins = origins;
 		this.participantInsert = new SimpleJdbcInsert(jdbc).withTableName("meeting_participants")
 				.usingGeneratedKeyColumns("id")
 				.usingColumns("meeting_id", "user_id", "guest_token_hash", "label", "nickname", "origin_status");
@@ -76,7 +81,8 @@ class ParticipantService {
 		long hostParticipantId = summary.participants().stream().filter(ParticipantView::host)
 				.findFirst().orElseThrow().participantId();
 		return new MeetingDetail(room.id(), room.name(), lifecycle.displayTime(room.meetingAt()), purposes, room.capacity(),
-				room.status(), hostParticipantId, summary.participantCount(), summary.originCompletedCount(), false,
+				room.status(), hostParticipantId, summary.participantCount(), summary.originCompletedCount(),
+				room.needsRecalculation(),
 				summary.participants());
 	}
 
@@ -85,9 +91,37 @@ class ParticipantService {
 		return summarize(requireParticipant(meetingId, userId, guestHash));
 	}
 
+	@Transactional(readOnly = true)
+	public OriginLocation ownOrigin(long meetingId, Long userId, String guestHash) {
+		Room room = roomById(meetingId, false);
+		var participant = authorizedParticipant(room, userId, guestHash);
+		OriginLocation origin = origins.find(participant.participantId());
+		if (origin == null) {
+			throw new BusinessException(ErrorCode.ORIGIN_NOT_FOUND);
+		}
+		return origin;
+	}
+
+	@Transactional
+	public OriginUpdated updateOrigin(long meetingId, Long userId, String guestHash, OriginLocation input) {
+		Room room = roomById(meetingId, true);
+		var participant = authorizedParticipant(room, userId, guestHash);
+		if (room.status() != MeetingStatus.WAITING && room.status() != MeetingStatus.RESULT) {
+			throw new BusinessException(ErrorCode.INVALID_MEETING_STATE, "현재 상태에서는 출발지를 수정할 수 없습니다.");
+		}
+		OriginLocation origin = input.validated();
+		OriginLocation previous = origins.find(participant.participantId());
+		boolean needsRecalculation = room.needsRecalculation();
+		if (!origin.equals(previous)) {
+			origins.save(participant.participantId(), origin, previous != null);
+			needsRecalculation = markRecalculationAfterOriginChange(room);
+		}
+		return new OriginUpdated(participant.participantId(), "COMPLETED", needsRecalculation);
+	}
+
 	private Room lockRoom(String code) {
 		return jdbc.query("""
-				SELECT id, host_user_id, name, capacity, meeting_at, status, invite_code
+				SELECT id, host_user_id, name, capacity, meeting_at, status, invite_code, needs_recalculation
 				FROM meetings WHERE invite_code = ? AND status <> 'DELETED' FOR UPDATE
 				""", rows -> {
 			if (!rows.next() || !code.equals(rows.getString("invite_code"))) {
@@ -98,16 +132,27 @@ class ParticipantService {
 	}
 
 	private Room requireParticipant(long meetingId, Long userId, String guestHash) {
-		var room = jdbc.query(ROOM_COLUMNS + " WHERE id = ? AND status <> 'DELETED'", rows -> {
+		var room = roomById(meetingId, false);
+		authorizedParticipant(room, userId, guestHash);
+		return room;
+	}
+
+	private Room roomById(long meetingId, boolean lock) {
+		return jdbc.query(ROOM_COLUMNS + " WHERE id = ? AND status <> 'DELETED'" + (lock ? " FOR UPDATE" : ""), rows -> {
 			if (!rows.next()) {
 				throw new BusinessException(ErrorCode.MEETING_NOT_FOUND);
 			}
 			return readRoom(rows);
 		}, meetingId);
-		if (findExisting(room.id(), userId, guestHash) == null) {
+	}
+
+	private JoinedParticipant authorizedParticipant(Room room, Long userId, String guestHash) {
+		var participant = findExisting(room.id(), userId, guestHash);
+		if (participant == null) {
 			throw new BusinessException(ErrorCode.FORBIDDEN);
 		}
-		return activeRoom(room);
+		activeRoom(room);
+		return participant;
 	}
 
 	private Room activeRoom(Room room) {
@@ -120,16 +165,18 @@ class ParticipantService {
 	private Room readRoom(ResultSet rows) throws SQLException {
 		Instant meetingAt = rows.getObject("meeting_at", LocalDateTime.class).toInstant(ZoneOffset.UTC);
 		return new Room(rows.getLong("id"), rows.getLong("host_user_id"), rows.getString("name"),
-				rows.getInt("capacity"), meetingAt, lifecycle.statusAt(rows.getString("status"), meetingAt));
+				rows.getInt("capacity"), meetingAt, lifecycle.statusAt(rows.getString("status"), meetingAt),
+				rows.getBoolean("needs_recalculation"));
 	}
 
 	private JoinedParticipant findExisting(long meetingId, Long userId, String guestHash) {
 		return jdbc.query("""
-				SELECT id, nickname FROM meeting_participants
+				SELECT id, nickname, default_origin_applied FROM meeting_participants
 				WHERE meeting_id = ? AND (user_id = ? OR guest_token_hash = ?)
-				ORDER BY id LIMIT 1
+				ORDER BY CASE WHEN user_id IS NULL THEN 1 ELSE 0 END, id LIMIT 1
 				""", rows -> {
-			return rows.next() ? new JoinedParticipant(meetingId, rows.getLong("id"), rows.getString("nickname")) : null;
+			return rows.next() ? new JoinedParticipant(meetingId, rows.getLong("id"), rows.getString("nickname"),
+					rows.getBoolean("default_origin_applied")) : null;
 		}, meetingId, new SqlParameterValue(Types.BIGINT, userId), new SqlParameterValue(Types.CHAR, guestHash));
 	}
 
@@ -155,7 +202,19 @@ class ParticipantService {
 				"meeting_id", room.id(), "user_id", new SqlParameterValue(Types.BIGINT, userId),
 				"guest_token_hash", new SqlParameterValue(Types.CHAR, guestHash), "label", label, "nickname", nickname,
 				"origin_status", "PENDING")).longValue();
-		return new JoinedParticipant(room.id(), id, nickname);
+		boolean applied = userId != null && origins.copyDefault(room.id(), userId);
+		if (applied) {
+			markRecalculationAfterOriginChange(room);
+		}
+		return new JoinedParticipant(room.id(), id, nickname, applied);
+	}
+
+	private boolean markRecalculationAfterOriginChange(Room room) {
+		if (room.status() == MeetingStatus.RESULT && !room.needsRecalculation()) {
+			jdbc.update("UPDATE meetings SET needs_recalculation = TRUE WHERE id = ?", room.id());
+			return true;
+		}
+		return room.needsRecalculation();
 	}
 
 	private ParticipantSummary summarize(Room room) {
@@ -169,11 +228,17 @@ class ParticipantService {
 		return new ParticipantSummary(room.capacity(), participants.size(), completed, participants);
 	}
 
-	private record Room(long id, long hostUserId, String name, int capacity, Instant meetingAt, MeetingStatus status) {
+	private record Room(long id, long hostUserId, String name, int capacity, Instant meetingAt, MeetingStatus status,
+			boolean needsRecalculation) {
 	}
 
 	record JoinedParticipant(@JsonProperty("meeting_id") long meetingId,
-			@JsonProperty("participant_id") long participantId, String nickname) {
+			@JsonProperty("participant_id") long participantId, String nickname, @JsonIgnore boolean defaultOriginApplied) {
+	}
+
+	record OriginUpdated(@JsonProperty("participant_id") long participantId,
+			@JsonProperty("origin_status") String originStatus,
+			@JsonProperty("needs_recalculation") boolean needsRecalculation) {
 	}
 
 	record ParticipantView(@JsonProperty("participant_id") long participantId, String label, String nickname,

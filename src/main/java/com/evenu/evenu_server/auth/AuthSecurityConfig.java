@@ -58,6 +58,9 @@ class AuthSecurityConfig {
 		var createMeeting = paths.matcher(HttpMethod.POST, "/api/v1/meetings");
 		var joinMember = paths.matcher(HttpMethod.POST, "/api/v1/invitations/{inviteCode}/participants/user");
 		var joinGuest = paths.matcher(HttpMethod.POST, "/api/v1/invitations/{inviteCode}/participants/guest");
+		var memberApis = new OrRequestMatcher(paths.matcher("/api/v1/members/me/origins"),
+				paths.matcher("/api/v1/members/me/origins/{originId}"), paths.matcher("/api/v1/members/me/meetings"));
+		var putParticipantOrigin = paths.matcher(HttpMethod.PUT, "/api/v1/meetings/{meetingId}/participants/me/origin");
 		return http
 				.securityContext(security -> security.securityContextRepository(contexts))
 				.requestCache(AbstractHttpConfigurer::disable)
@@ -67,13 +70,14 @@ class AuthSecurityConfig {
 						"/api/v1/auth/login",
 						"/api/v1/auth/logout",
 						"/api/v1/auth/password-reset/request",
-						"/api/v1/auth/password-reset/confirm").ignoringRequestMatchers(createMeeting, joinMember, joinGuest))
+						"/api/v1/auth/password-reset/confirm")
+						.ignoringRequestMatchers(createMeeting, joinMember, joinGuest, memberApis, putParticipantOrigin))
 				.exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor((request, response, error) -> {
 					response.setStatus(ErrorCode.UNAUTHORIZED.status().value());
 					response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 					json.writeValue(response.getOutputStream(), ErrorResponse.of(ErrorCode.UNAUTHORIZED));
-				}, new OrRequestMatcher(createMeeting, joinMember)))
-				.authorizeHttpRequests(requests -> requests.requestMatchers(createMeeting, joinMember).authenticated()
+				}, new OrRequestMatcher(createMeeting, joinMember, memberApis)))
+				.authorizeHttpRequests(requests -> requests.requestMatchers(createMeeting, joinMember, memberApis).authenticated()
 						.anyRequest().permitAll())
 				.build();
 	}
