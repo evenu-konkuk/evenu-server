@@ -25,3 +25,36 @@ jobs:
 
       - name: Run tests and build
         run: ./gradlew clean test build
+
+  deploy-dev:
+    name: Deploy to Dev
+    needs: build
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: evenu-deploy-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Assume AWS deploy role
+        uses: aws-actions/configure-aws-credentials@v6.3.1
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          mask-aws-account-id: true
+
+      - name: Deploy the tested commit through SSM
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+          EVENU_INSTANCE_ID: ${{ vars.EVENU_INSTANCE_ID }}
+          EVENU_SOURCE_DIR: ${{ vars.EVENU_SOURCE_DIR }}
+          AWS_MAX_ATTEMPTS: '2'
+        run: bash scripts/send-dev-deploy.sh
