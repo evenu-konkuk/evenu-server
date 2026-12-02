@@ -3,6 +3,9 @@ spring:
     url: jdbc:h2:mem:evenu-test
     username: sa
     password: ""
+  flyway:
+    placeholders:
+      member_email_collation: ""
   autoconfigure:
     exclude:
       - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
