@@ -1,6 +1,6 @@
 package com.evenu.evenu_server.auth;
 
-interface AuthenticatedUser {
+public interface AuthenticatedUser {
 
 	long userId();
 

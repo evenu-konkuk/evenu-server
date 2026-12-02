@@ -3,6 +3,8 @@ package com.evenu.evenu_server.auth;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
+import com.evenu.evenu_server.global.exception.BusinessException;
+import com.evenu.evenu_server.global.exception.ErrorCode;
 import com.evenu.evenu_server.user.User;
 import com.evenu.evenu_server.user.UserRepository;
 import jakarta.validation.Validator;
@@ -11,7 +13,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,7 +53,7 @@ class AuthService {
 			if (exception.getCause() instanceof ConstraintViolationException violation
 					&& violation.getConstraintName() != null
 					&& violation.getConstraintName().toLowerCase(Locale.ROOT).contains("uk_members_email")) {
-				throw new AuthException(HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "이미 가입한 이메일입니다.");
+				throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
 			}
 			throw exception;
 		}
@@ -62,7 +63,7 @@ class AuthService {
 	String normalizeEmail(String input) {
 		String email = input == null ? null : input.strip().toLowerCase(Locale.ROOT);
 		if (!validator.validate(new EmailAddress(email)).isEmpty()) {
-			throw new AuthException(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_EMAIL_FORMAT", "이메일 형식이 올바르지 않습니다.");
+			throw new BusinessException(ErrorCode.INVALID_EMAIL_FORMAT);
 		}
 		return email;
 	}
@@ -71,7 +72,7 @@ class AuthService {
 		String nickname = input == null ? "" : input.strip();
 		int length = nickname.codePointCount(0, nickname.length());
 		if (length < 2 || length > 10) {
-			throw AuthException.invalidRequest("닉네임은 2~10자여야 합니다.");
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "닉네임은 2~10자여야 합니다.");
 		}
 		return nickname;
 	}
@@ -79,19 +80,19 @@ class AuthService {
 	static void validatePassword(String password, String confirmation) {
 		if (password == null || password.codePointCount(0, password.length()) < 8
 				|| !LETTER.matcher(password).find() || !DIGIT.matcher(password).find()) {
-			throw AuthException.invalidRequest("비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다.");
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다.");
 		}
 		if (!password.equals(confirmation)) {
-			throw AuthException.invalidRequest("비밀번호 확인이 일치하지 않습니다.");
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "비밀번호 확인이 일치하지 않습니다.");
 		}
 	}
 
 	private static SignupRequest.Agreements validateAgreements(SignupRequest.Agreements agreements) {
 		if (agreements == null || !Boolean.TRUE.equals(agreements.terms()) || !Boolean.TRUE.equals(agreements.privacy())) {
-			throw AuthException.invalidRequest("이용약관과 개인정보 처리방침에 동의해야 합니다.");
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "이용약관과 개인정보 처리방침에 동의해야 합니다.");
 		}
 		if (agreements.location() == null) {
-			throw AuthException.invalidRequest("위치정보 약관 동의 여부를 입력해야 합니다.");
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "위치정보 약관 동의 여부를 입력해야 합니다.");
 		}
 		return agreements;
 	}

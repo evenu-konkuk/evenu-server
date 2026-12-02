@@ -11,6 +11,8 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.regex.Pattern;
 
+import com.evenu.evenu_server.global.exception.BusinessException;
+import com.evenu.evenu_server.global.exception.ErrorCode;
 import com.evenu.evenu_server.user.UserRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -84,8 +86,8 @@ class PasswordResetService {
 		}
 	}
 
-	private static AuthException invalidToken() {
-		return AuthException.invalidRequest("유효하지 않거나 만료된 비밀번호 재설정 토큰입니다.");
+	private static BusinessException invalidToken() {
+		return new BusinessException(ErrorCode.INVALID_REQUEST, "유효하지 않거나 만료된 비밀번호 재설정 토큰입니다.");
 	}
 
 	private record ResetToken(long userId, Instant expiresAt, boolean used) {
