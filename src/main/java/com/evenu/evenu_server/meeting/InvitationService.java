@@ -3,10 +3,8 @@ package com.evenu.evenu_server.meeting;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,7 +12,6 @@ import java.util.List;
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
 import com.evenu.evenu_server.meeting.InvitationController.InvitationDetail;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.stereotype.Service;
@@ -22,25 +19,22 @@ import org.springframework.stereotype.Service;
 @Service
 class InvitationService {
 
-	private static final ZoneId DISPLAY_ZONE = ZoneId.of("Asia/Seoul");
-
 	private final JdbcTemplate jdbc;
-	private final Duration retention;
+	private final MeetingLifecycle lifecycle;
 
-	InvitationService(JdbcTemplate jdbc, @Value("${evenu.meeting.expiration-days:30}") long expirationDays) {
-		if (expirationDays <= 0) {
-			throw new IllegalArgumentException("evenu.meeting.expiration-days must be positive");
-		}
+	InvitationService(JdbcTemplate jdbc, MeetingLifecycle lifecycle) {
 		this.jdbc = jdbc;
-		this.retention = Duration.ofDays(expirationDays);
+		this.lifecycle = lifecycle;
 	}
 
-	InvitationDetail detail(String inviteCode, Long userId) {
+	InvitationDetail detail(String inviteCode, Long userId, String guestHash) {
 		return jdbc.query("""
 				SELECT m.id, m.name, m.invite_code, host.nickname, m.meeting_at, m.capacity, m.status, purpose.purpose,
 				       (SELECT COUNT(*) FROM meeting_participants p WHERE p.meeting_id = m.id) AS participant_count,
 				       EXISTS (SELECT 1 FROM meeting_participants p
-				               WHERE p.meeting_id = m.id AND p.user_id = ?) AS already_joined
+				               WHERE p.meeting_id = m.id AND p.user_id = ?) AS member_joined,
+				       EXISTS (SELECT 1 FROM meeting_participants p
+				               WHERE p.meeting_id = m.id AND p.guest_token_hash = ?) AS guest_joined
 				FROM meetings m
 				JOIN users host ON host.id = m.host_user_id
 				LEFT JOIN meeting_purposes purpose ON purpose.meeting_id = m.id
@@ -48,7 +42,7 @@ class InvitationService {
 				ORDER BY purpose.purpose
 				""", rows -> {
 			return readDetail(rows, inviteCode);
-		}, new SqlParameterValue(Types.BIGINT, userId), inviteCode);
+		}, new SqlParameterValue(Types.BIGINT, userId), new SqlParameterValue(Types.CHAR, guestHash), inviteCode);
 	}
 
 	private InvitationDetail readDetail(ResultSet rows, String inviteCode) throws SQLException {
@@ -61,9 +55,9 @@ class InvitationService {
 		Instant meetingAt = rows.getObject("meeting_at", LocalDateTime.class).toInstant(ZoneOffset.UTC);
 		int participantCount = rows.getInt("participant_count");
 		int capacity = rows.getInt("capacity");
-		boolean alreadyJoined = rows.getBoolean("already_joined");
-		MeetingStatus status = MeetingStatus.valueOf(rows.getString("status"))
-				.effectiveAt(meetingAt, Instant.now(), retention);
+		MeetingStatus status = lifecycle.statusAt(rows.getString("status"), meetingAt);
+		boolean alreadyJoined = rows.getBoolean("member_joined")
+				|| (status != MeetingStatus.EXPIRED && rows.getBoolean("guest_joined"));
 		boolean canJoin = !alreadyJoined && participantCount < capacity && status.acceptsNewParticipants();
 
 		List<MeetingPurpose> purposes = new ArrayList<>();
@@ -73,7 +67,7 @@ class InvitationService {
 				purposes.add(MeetingPurpose.valueOf(purpose));
 			}
 		} while (rows.next());
-		return new InvitationDetail(meetingId, meetingName, hostNickname, meetingAt.atZone(DISPLAY_ZONE).toOffsetDateTime(),
+		return new InvitationDetail(meetingId, meetingName, hostNickname, lifecycle.displayTime(meetingAt),
 				List.copyOf(purposes), participantCount, capacity, status, alreadyJoined, canJoin);
 	}
 }

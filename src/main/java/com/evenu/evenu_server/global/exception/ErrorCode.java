@@ -10,6 +10,12 @@ public enum ErrorCode {
 	ACCOUNT_LOCKED(HttpStatus.TOO_MANY_REQUESTS, "로그인 시도 횟수를 초과했습니다. 10분 후 다시 시도해 주세요."),
 	UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다."),
 	MEETING_NOT_FOUND(HttpStatus.NOT_FOUND, "약속방을 찾을 수 없습니다."),
+	FORBIDDEN(HttpStatus.FORBIDDEN, "해당 약속방의 참여자만 조회할 수 있습니다."),
+	MEETING_FULL(HttpStatus.CONFLICT, "약속방 정원이 찼습니다."),
+	MEETING_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "이미 장소가 확정된 약속입니다."),
+	MEETING_EXPIRED(HttpStatus.GONE, "만료된 약속입니다."),
+	INVALID_MEETING_STATE(HttpStatus.CONFLICT, "현재 상태에서는 약속에 참여할 수 없습니다."),
+	DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "약속방에서 이미 사용 중인 닉네임입니다."),
 	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 
 	private final HttpStatus status;
