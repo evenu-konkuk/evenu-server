@@ -1,5 +1,6 @@
 package com.evenu.evenu_server.auth;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -40,7 +41,12 @@ class AuthSecurityConfig {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts) {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts,
+			ObjectProvider<KakaoLoginConfiguration> kakaoLogin) {
+		KakaoLoginConfiguration kakao = kakaoLogin.getIfAvailable();
+		if (kakao != null) {
+			http.oauth2Login(kakao::configure);
+		}
 		return http
 				.securityContext(security -> security.securityContextRepository(contexts))
 				.requestCache(AbstractHttpConfigurer::disable)

@@ -1,0 +1,142 @@
+package com.evenu.evenu_server.auth;
+
+import java.io.Serializable;
+import java.net.URI;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+
+import com.evenu.evenu_server.user.UserRepository;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.oauth2.client.OAuth2LoginConfigurer;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.user.OAuth2User;
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(prefix = "evenu.kakao", name = "enabled", havingValue = "true")
+class KakaoLoginConfiguration {
+
+	private final UserRepository users;
+	private final DefaultOAuth2UserService userInfo = new DefaultOAuth2UserService();
+	private final String frontendUrl;
+
+	KakaoLoginConfiguration(UserRepository users, @Value("${evenu.kakao.frontend-success-url}") String frontendUrl) {
+		this.users = users;
+		this.frontendUrl = httpUrl(frontendUrl, "KAKAO_FRONTEND_SUCCESS_URL");
+	}
+
+	@Bean
+	ClientRegistrationRepository kakaoClientRegistrationRepository(
+			@Value("${evenu.kakao.client-id}") String clientId,
+			@Value("${evenu.kakao.client-secret}") String clientSecret,
+			@Value("${evenu.kakao.redirect-uri}") String redirectUri) {
+		if (clientSecret.isBlank()) {
+			throw new IllegalArgumentException("KAKAO_CLIENT_SECRET is required when Kakao login is enabled");
+		}
+		ClientRegistration kakao = ClientRegistration.withRegistrationId("kakao")
+				.clientName("Kakao")
+				.clientId(clientId)
+				.clientSecret(clientSecret)
+				.clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_POST)
+				.authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+				.redirectUri(httpUrl(redirectUri, "KAKAO_REDIRECT_URI"))
+				.authorizationUri("https://kauth.kakao.com/oauth/authorize")
+				.tokenUri("https://kauth.kakao.com/oauth/token")
+				.userInfoUri("https://kapi.kakao.com/v2/user/me")
+				.userNameAttributeName("id")
+				.build();
+		return new InMemoryClientRegistrationRepository(kakao);
+	}
+
+	void configure(OAuth2LoginConfigurer<HttpSecurity> login) {
+		login.loginPage("/oauth2/authorization/kakao")
+				.authorizedClientRepository(new LoginOnlyAuthorizedClients())
+				.userInfoEndpoint(userInfoEndpoint -> userInfoEndpoint.userService(request -> {
+					OAuth2User kakaoUser = userInfo.loadUser(request);
+					long kakaoId;
+					try {
+						kakaoId = Long.parseLong(kakaoUser.getName());
+					} catch (NumberFormatException exception) {
+						throw new OAuth2AuthenticationException("invalid_kakao_user");
+					}
+					return users.findByKakaoUserId(kakaoId)
+							.map(user -> new KakaoPrincipal(user.getId()))
+							.orElseThrow(() -> new OAuth2AuthenticationException("kakao_user_not_registered"));
+				}))
+				.successHandler((request, response, authentication) -> response.sendRedirect(frontendUrl))
+				.failureHandler((request, response, exception) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED));
+	}
+
+	private static String httpUrl(String value, String name) {
+		URI uri;
+		try {
+			uri = URI.create(value);
+		} catch (IllegalArgumentException exception) {
+			throw new IllegalArgumentException(name + " must be an absolute HTTP(S) URL");
+		}
+		if (uri.getHost() == null || uri.getUserInfo() != null
+				|| !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+			throw new IllegalArgumentException(name + " must be an absolute HTTP(S) URL");
+		}
+		return uri.toASCIIString();
+	}
+
+	private record KakaoPrincipal(long userId) implements OAuth2User, AuthenticatedUser, Serializable {
+
+		@Override
+		public String loginType() {
+			return "KAKAO";
+		}
+
+		@Override
+		public String getName() {
+			return Long.toString(userId);
+		}
+
+		@Override
+		public Map<String, Object> getAttributes() {
+			return Map.of("user_id", userId);
+		}
+
+		@Override
+		public Collection<? extends GrantedAuthority> getAuthorities() {
+			return List.of();
+		}
+	}
+
+	// The app only uses Kakao credentials during the callback.
+	private static final class LoginOnlyAuthorizedClients implements OAuth2AuthorizedClientRepository {
+
+		@Override
+		public <T extends OAuth2AuthorizedClient> T loadAuthorizedClient(
+				String registrationId, Authentication principal, HttpServletRequest request) {
+			return null;
+		}
+
+		@Override
+		public void saveAuthorizedClient(OAuth2AuthorizedClient client, Authentication principal,
+				HttpServletRequest request, HttpServletResponse response) {
+		}
+
+		@Override
+		public void removeAuthorizedClient(String registrationId, Authentication principal,
+				HttpServletRequest request, HttpServletResponse response) {
+		}
+	}
+}
