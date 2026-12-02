@@ -66,7 +66,7 @@ class MeetingService {
 		return new CreatedMeeting(meetingId, name, WAITING, inviteCode);
 	}
 
-	private static OffsetDateTime validateMeetingAt(String input) {
+	static OffsetDateTime validateMeetingAt(String input) {
 		if (input == null) {
 			throw new BusinessException(ErrorCode.INVALID_REQUEST, "약속 시각을 입력해야 합니다.");
 		}
@@ -85,7 +85,7 @@ class MeetingService {
 		return scheduled;
 	}
 
-	private static String meetingName(String input, OffsetDateTime date) {
+	static String meetingName(String input, OffsetDateTime date) {
 		String name = input == null ? "" : input.strip();
 		if (name.codePointCount(0, name.length()) > 20) {
 			throw new BusinessException(ErrorCode.INVALID_REQUEST, "약속 이름은 최대 20자여야 합니다.");
@@ -96,7 +96,7 @@ class MeetingService {
 		return name;
 	}
 
-	private static int validateCapacity(JsonNode input) {
+	static int validateCapacity(JsonNode input) {
 		if (input == null || !input.isIntegralNumber() || !input.canConvertToInt()
 				|| input.intValue() < 2 || input.intValue() > 10) {
 			throw new BusinessException(ErrorCode.INVALID_REQUEST, "참여 인원은 2~10명이어야 합니다.");
@@ -104,7 +104,7 @@ class MeetingService {
 		return input.intValue();
 	}
 
-	private static Set<MeetingPurpose> validatePurposes(List<String> input) {
+	static Set<MeetingPurpose> validatePurposes(List<String> input) {
 		if (input == null || input.isEmpty()) {
 			throw new BusinessException(ErrorCode.INVALID_REQUEST, "약속 목적을 하나 이상 선택해야 합니다.");
 		}
