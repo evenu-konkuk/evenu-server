@@ -116,7 +116,7 @@ class ParticipantService {
 		return new OriginUpdated(participant.participantId(), "COMPLETED", needsRecalculation);
 	}
 
-	private Room requireParticipant(long meetingId, Long userId, String guestHash) {
+	Room requireParticipant(long meetingId, Long userId, String guestHash) {
 		var room = rooms.byId(meetingId, false);
 		authorizedParticipant(room, userId, guestHash);
 		return room;

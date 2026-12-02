@@ -10,3 +10,7 @@ spring:
     exclude:
       - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
       - org.springframework.boot.session.data.redis.autoconfigure.SessionDataRedisAutoConfiguration
+
+evenu:
+  calculation:
+    worker-enabled: false
