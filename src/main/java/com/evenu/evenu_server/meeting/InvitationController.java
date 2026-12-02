@@ -106,7 +106,7 @@ class InvitationController {
 			throw new BusinessException(ErrorCode.UNAUTHORIZED);
 		}
 		var joined = participants.joinMember(inviteCode, principal.userId());
-		return new MemberJoinResponse(joined.meetingId(), joined.participantId(), joined.nickname(), false);
+		return new MemberJoinResponse(joined.meetingId(), joined.participantId(), joined.nickname(), joined.defaultOriginApplied());
 	}
 
 	record GuestJoinRequest(@Schema(minLength = 2, maxLength = 10, requiredMode = Schema.RequiredMode.REQUIRED)

@@ -22,7 +22,11 @@ class MeetingLifecycle {
 	}
 
 	MeetingStatus statusAt(String storedStatus, Instant meetingAt) {
-		return MeetingStatus.valueOf(storedStatus).effectiveAt(meetingAt, Instant.now(), retention);
+		return statusAt(storedStatus, meetingAt, Instant.now());
+	}
+
+	MeetingStatus statusAt(String storedStatus, Instant meetingAt, Instant now) {
+		return MeetingStatus.valueOf(storedStatus).effectiveAt(meetingAt, now, retention);
 	}
 
 	OffsetDateTime displayTime(Instant meetingAt) {
