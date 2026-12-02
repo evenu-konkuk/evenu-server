@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:evenu-test
+    url: jdbc:h2:mem:evenu-test;MODE=MySQL
     username: sa
     password: ""
   flyway:

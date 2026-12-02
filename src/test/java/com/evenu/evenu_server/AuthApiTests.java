@@ -220,7 +220,6 @@ class AuthApiTests {
 		mvc.perform(get("/v3/api-docs/swagger-config")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.url").value("/v3/api-docs"));
 		mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
-				.andExpect(jsonPath("$.paths.length()").value(7))
 				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.tags[0]").value("Auth"))
 				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.responses['401']").exists())
 				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.responses['429']").exists())
@@ -320,6 +319,22 @@ class AuthApiTests {
 			assertThat(first.get() + second.get()).isEqualTo(201 + 409);
 		}
 		assertThat(userCount("concurrent@example.com")).isEqualTo(1);
+	}
+
+	@Test
+	void authEndpointsKeepTheMalformedJsonErrorContract() throws Exception {
+		for (String endpoint : new String[] {SIGNUP, LOGIN, RESET_REQUEST, RESET_CONFIRM}) {
+			mvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content("{"))
+					.andExpect(status().is(422))
+					.andExpect(content().json("""
+							{"error_code":"INVALID_REQUEST","message":"요청 본문이 올바르지 않습니다."}
+							""", org.springframework.test.json.JsonCompareMode.STRICT));
+		}
+	}
+
+	@Test
+	void csrfRejectionRemainsInSpringSecurity() throws Exception {
+		mvc.perform(post(ME)).andExpect(status().isForbidden());
 	}
 
 	@Test

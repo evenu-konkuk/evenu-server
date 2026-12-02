@@ -1,6 +1,8 @@
 package com.evenu.evenu_server.auth;
 
 import com.evenu.evenu_server.auth.EmailAuthenticationProvider.LoginPrincipal;
+import com.evenu.evenu_server.global.exception.ErrorCode;
+import com.evenu.evenu_server.global.response.ErrorResponse;
 import com.evenu.evenu_server.user.UserRepository;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -15,7 +17,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.LockedException;
@@ -116,24 +117,16 @@ class AuthController {
 		passwordReset.confirm(request.token(), request.newPassword(), request.newPasswordConfirm());
 	}
 
-	@ExceptionHandler(AuthException.class)
-	ResponseEntity<ErrorResponse> authError(AuthException exception) {
-		return ResponseEntity.status(exception.status).body(new ErrorResponse(exception.code, exception.getMessage()));
-	}
-
 	@ExceptionHandler(BadCredentialsException.class)
-	ResponseEntity<ErrorResponse> badCredentials(BadCredentialsException exception) {
-		return authError(new AuthException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", exception.getMessage()));
+	ResponseEntity<ErrorResponse> badCredentials() {
+		var code = ErrorCode.INVALID_CREDENTIALS;
+		return ResponseEntity.status(code.status()).body(ErrorResponse.of(code));
 	}
 
 	@ExceptionHandler(LockedException.class)
-	ResponseEntity<ErrorResponse> accountLocked(LockedException exception) {
-		return authError(new AuthException(HttpStatus.TOO_MANY_REQUESTS, "ACCOUNT_LOCKED", exception.getMessage()));
-	}
-
-	@ExceptionHandler(HttpMessageNotReadableException.class)
-	ResponseEntity<ErrorResponse> invalidBody() {
-		return authError(AuthException.invalidRequest("요청 본문이 올바르지 않습니다."));
+	ResponseEntity<ErrorResponse> accountLocked() {
+		var code = ErrorCode.ACCOUNT_LOCKED;
+		return ResponseEntity.status(code.status()).body(ErrorResponse.of(code));
 	}
 
 	record SignupResponse(@JsonProperty("user_id") long userId, String nickname, String email,
@@ -164,9 +157,6 @@ class AuthController {
 
 	@Schema(types = "null")
 	interface NullUser {
-	}
-
-	record ErrorResponse(@JsonProperty("error_code") String errorCode, String message) {
 	}
 
 	record ResetRequest(@Schema(requiredMode = Schema.RequiredMode.REQUIRED, format = "email") String email) {

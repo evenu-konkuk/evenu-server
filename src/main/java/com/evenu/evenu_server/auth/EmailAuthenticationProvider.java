@@ -4,6 +4,8 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.UUID;
 
+import com.evenu.evenu_server.global.exception.BusinessException;
+import com.evenu.evenu_server.global.exception.ErrorCode;
 import com.evenu.evenu_server.user.User;
 import com.evenu.evenu_server.user.UserRepository;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -36,16 +38,16 @@ class EmailAuthenticationProvider implements AuthenticationProvider {
 		String email = auth.normalizeEmail((String) authentication.getPrincipal());
 		String password = (String) authentication.getCredentials();
 		if (password == null) {
-			throw AuthException.invalidRequest("비밀번호를 입력해야 합니다.");
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "비밀번호를 입력해야 합니다.");
 		}
 
 		User user = users.findByEmail(email).orElse(null);
 		boolean matches = encoder.matches(password, user == null ? dummyHash : user.getPasswordHash()) && user != null;
 		if (attempts.isLockedAfterAttempt(email, matches)) {
-			throw new LockedException("로그인 시도 횟수를 초과했습니다. 10분 후 다시 시도해 주세요.");
+			throw new LockedException(ErrorCode.ACCOUNT_LOCKED.message());
 		}
 		if (!matches) {
-			throw new BadCredentialsException("이메일 또는 비밀번호가 올바르지 않습니다.");
+			throw new BadCredentialsException(ErrorCode.INVALID_CREDENTIALS.message());
 		}
 		return UsernamePasswordAuthenticationToken.authenticated(
 				new LoginPrincipal(user.getId(), user.getNickname()), null, List.of());
