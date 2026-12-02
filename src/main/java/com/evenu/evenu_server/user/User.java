@@ -50,6 +50,18 @@ public class User {
 		return id;
 	}
 
+	public String getNickname() {
+		return nickname;
+	}
+
+	public String getEmail() {
+		return email;
+	}
+
+	public String getPasswordHash() {
+		return passwordHash;
+	}
+
 	public void changePasswordHash(String passwordHash) {
 		this.passwordHash = passwordHash;
 	}

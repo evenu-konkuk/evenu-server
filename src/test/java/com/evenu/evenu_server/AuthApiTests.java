@@ -18,10 +18,12 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -32,9 +34,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -53,6 +58,9 @@ class AuthApiTests {
 
 	private static final String AVAILABILITY = "/api/v1/auth/email-availability";
 	private static final String SIGNUP = "/api/v1/auth/signup";
+	private static final String LOGIN = "/api/v1/auth/login";
+	private static final String ME = "/api/v1/auth/me";
+	private static final String LOGOUT = "/api/v1/auth/logout";
 	private static final String RESET_REQUEST = "/api/v1/auth/password-reset/request";
 	private static final String RESET_CONFIRM = "/api/v1/auth/password-reset/confirm";
 	private static final String NEW_PASSWORD = "updatedPassword456";
@@ -65,6 +73,81 @@ class AuthApiTests {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired PasswordEncoder passwordEncoder;
 	@MockitoBean JavaMailSender mailSender;
+	@MockitoBean StringRedisTemplate redis;
+
+	@Test
+	void loginNormalizesEmailAndPersistsSecurityContextUntilLogout() throws Exception {
+		String email = "session@example.com";
+		signup(payload("효진", email, PASSWORD, PASSWORD, AGREEMENTS)).andExpect(status().isCreated());
+		var existingSession = new MockHttpSession();
+		String previousId = existingSession.getId();
+		when(redis.execute(any(), anyList(), eq("true"), eq("5"), eq("600")))
+				.thenReturn(0L);
+
+		var response = mvc.perform(post(LOGIN).session(existingSession).with(request -> {
+					request.setRequestedSessionId(previousId);
+					request.setRequestedSessionIdValid(true);
+					return request;
+				}).contentType(MediaType.APPLICATION_JSON)
+						.content(loginPayload("  SESSION@Example.COM ", PASSWORD)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.user_id").isNumber())
+				.andExpect(jsonPath("$.nickname").value("효진"))
+				.andExpect(jsonPath("$.login_type").value("EMAIL"))
+				.andExpect(jsonPath("$.onboarding_required").value(false))
+				.andReturn();
+		var session = (MockHttpSession) response.getRequest().getSession(false);
+		assertThat(session.getId()).isNotEqualTo(previousId);
+		mvc.perform(get(ME).session(session)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.authenticated").value(true))
+				.andExpect(jsonPath("$.user.user_id").isNumber())
+				.andExpect(jsonPath("$.user.nickname").value("효진"))
+				.andExpect(jsonPath("$.user.email").value(email))
+				.andExpect(jsonPath("$.user.login_type").value("EMAIL"));
+
+		mvc.perform(post(LOGOUT).session(session)).andExpect(status().isNoContent())
+				.andExpect(content().string(""));
+		assertThat(session.isInvalid()).isTrue();
+		mvc.perform(get(ME)).andExpect(status().isOk())
+				.andExpect(content().json("""
+						{"authenticated":false,"user":null}
+						"""));
+	}
+
+	@Test
+	void unknownEmailAndWrongPasswordHaveSameResponseAndNoSession() throws Exception {
+		String email = "login-errors@example.com";
+		signup(payload("효진", email, PASSWORD, PASSWORD, AGREEMENTS)).andExpect(status().isCreated());
+		when(redis.execute(any(), anyList(), eq("false"), eq("5"), eq("600")))
+				.thenReturn(0L);
+
+		String expected = login(email, "wrongPassword123").andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.error_code").value("INVALID_CREDENTIALS"))
+				.andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull())
+				.andReturn().getResponse().getContentAsString();
+		login("unknown-login@example.com", "wrongPassword123").andExpect(status().isUnauthorized())
+				.andExpect(content().string(expected))
+				.andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
+	}
+
+	@Test
+	void lockedLoginRejectsCorrectPasswordUntilRedisAllowsIt() throws Exception {
+		String email = "locked@example.com";
+		signup(payload("효진", email, PASSWORD, PASSWORD, AGREEMENTS)).andExpect(status().isCreated());
+		when(redis.execute(any(), anyList(), eq("false"), eq("5"), eq("600")))
+				.thenReturn(0L, 0L, 0L, 0L, 1L);
+		when(redis.execute(any(), anyList(), eq("true"), eq("5"), eq("600")))
+				.thenReturn(1L, 0L);
+
+		for (int attempt = 0; attempt < 4; attempt++) {
+			login(email, "wrongPassword123").andExpect(status().isUnauthorized());
+		}
+		login(email, "wrongPassword123").andExpect(status().isTooManyRequests())
+				.andExpect(jsonPath("$.error_code").value("ACCOUNT_LOCKED"));
+		login(email, PASSWORD).andExpect(status().isTooManyRequests())
+				.andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
+		login(email, PASSWORD).andExpect(status().isOk());
+	}
 
 	@Test
 	void unknownEmailReceivesGenericResponseWithoutMail() throws Exception {
@@ -137,7 +220,28 @@ class AuthApiTests {
 		mvc.perform(get("/v3/api-docs/swagger-config")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.url").value("/v3/api-docs"));
 		mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
-				.andExpect(jsonPath("$.paths.length()").value(4))
+				.andExpect(jsonPath("$.paths.length()").value(7))
+				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.tags[0]").value("Auth"))
+				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.responses['401']").exists())
+				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.responses['429']").exists())
+				.andExpect(jsonPath("$.paths['" + LOGIN + "'].post.responses['200'].content.*.schema.$ref")
+						.value(contains("#/components/schemas/LoginResponse")))
+				.andExpect(jsonPath("$.components.schemas.LoginRequest.required", containsInAnyOrder("email", "password")))
+				.andExpect(jsonPath("$.components.schemas.LoginResponse.properties.keys()",
+						containsInAnyOrder("user_id", "nickname", "login_type", "onboarding_required")))
+				.andExpect(jsonPath("$.paths['" + ME + "'].get.tags[0]").value("Auth"))
+				.andExpect(jsonPath("$.components.schemas.CurrentUserResponse.properties.keys()",
+						containsInAnyOrder("authenticated", "user")))
+				.andExpect(jsonPath("$.components.schemas.CurrentUserResponse.properties.user.$ref")
+						.value("#/components/schemas/NullableCurrentUser"))
+				.andExpect(jsonPath("$.components.schemas.NullableCurrentUser.oneOf[*].$ref",
+						containsInAnyOrder("#/components/schemas/CurrentUser", "#/components/schemas/NullUser")))
+				.andExpect(jsonPath("$.components.schemas.NullUser.type").value("null"))
+				.andExpect(jsonPath("$.components.schemas.CurrentUser.properties.keys()",
+						containsInAnyOrder("user_id", "nickname", "email", "login_type")))
+				.andExpect(jsonPath("$.paths['" + LOGOUT + "'].post.tags[0]").value("Auth"))
+				.andExpect(jsonPath("$.paths['" + LOGOUT + "'].post.responses['204'].description").isNotEmpty())
+				.andExpect(jsonPath("$.paths['" + LOGOUT + "'].post.responses['204'].content").doesNotExist())
 				.andExpect(jsonPath("$.paths['" + AVAILABILITY + "'].get.tags[0]").value("Auth"))
 				.andExpect(jsonPath("$.paths['" + AVAILABILITY + "'].get.parameters[0].name").value("email"))
 				.andExpect(jsonPath("$.paths['" + AVAILABILITY + "'].get.parameters[0].required").value(true))
@@ -304,6 +408,16 @@ class AuthApiTests {
 
 	private ResultActions signup(String body) throws Exception {
 		return mvc.perform(post(SIGNUP).contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private ResultActions login(String email, String password) throws Exception {
+		return mvc.perform(post(LOGIN).contentType(MediaType.APPLICATION_JSON).content(loginPayload(email, password)));
+	}
+
+	private static String loginPayload(String email, String password) {
+		return """
+				{"email":"%s","password":"%s"}
+				""".formatted(email, password);
 	}
 
 	private int concurrentSignup(CountDownLatch start, String body) throws Exception {
