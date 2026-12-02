@@ -15,6 +15,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.session.web.http.CookieHttpSessionIdResolver;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,7 +54,10 @@ class AuthSecurityConfig {
 		if (kakao != null) {
 			http.oauth2Login(kakao::configure);
 		}
-		var createMeeting = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/meetings");
+		var paths = PathPatternRequestMatcher.withDefaults();
+		var createMeeting = paths.matcher(HttpMethod.POST, "/api/v1/meetings");
+		var joinMember = paths.matcher(HttpMethod.POST, "/api/v1/invitations/{inviteCode}/participants/user");
+		var joinGuest = paths.matcher(HttpMethod.POST, "/api/v1/invitations/{inviteCode}/participants/guest");
 		return http
 				.securityContext(security -> security.securityContextRepository(contexts))
 				.requestCache(AbstractHttpConfigurer::disable)
@@ -63,13 +67,13 @@ class AuthSecurityConfig {
 						"/api/v1/auth/login",
 						"/api/v1/auth/logout",
 						"/api/v1/auth/password-reset/request",
-						"/api/v1/auth/password-reset/confirm").ignoringRequestMatchers(createMeeting))
+						"/api/v1/auth/password-reset/confirm").ignoringRequestMatchers(createMeeting, joinMember, joinGuest))
 				.exceptionHandling(exceptions -> exceptions.defaultAuthenticationEntryPointFor((request, response, error) -> {
 					response.setStatus(ErrorCode.UNAUTHORIZED.status().value());
 					response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 					json.writeValue(response.getOutputStream(), ErrorResponse.of(ErrorCode.UNAUTHORIZED));
-				}, createMeeting))
-				.authorizeHttpRequests(requests -> requests.requestMatchers(createMeeting).authenticated()
+				}, new OrRequestMatcher(createMeeting, joinMember)))
+				.authorizeHttpRequests(requests -> requests.requestMatchers(createMeeting, joinMember).authenticated()
 						.anyRequest().permitAll())
 				.build();
 	}
