@@ -200,8 +200,15 @@ class RecommendationWorker {
 		if (recommendations.isEmpty()) {
 			throw new BusinessException(ErrorCode.NO_AVAILABLE_CANDIDATE);
 		}
-		return json.valueToTree(new RecommendationResult(snapshot.meetingId(), work.calculationId(), "RESULT",
+		JsonNode result = json.valueToTree(new RecommendationResult(snapshot.meetingId(), work.calculationId(), "RESULT",
 				text(response, "algorithm_version"), text(response, "weights_version"), recommendations));
+		for (int i = 0; i < recommendations.size(); i++) {
+			JsonNode cost = response.path("top_recommendations").get(i).path("scores").path("cost");
+			if (cost.isNumber() && Double.isFinite(cost.doubleValue())) {
+				((tools.jackson.databind.node.ObjectNode) result.path("recommendations").get(i)).set("_cost", cost);
+			}
+		}
+		return result;
 	}
 
 	private static List<ParticipantTime> participantTimes(JsonNode row, List<UserOrigin> origins) {

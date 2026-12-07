@@ -35,6 +35,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -43,11 +45,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 
 @SpringBootTest(properties = {
 		"evenu.calculation.worker-enabled=true", "evenu.calculation.poll-ms=80",
@@ -75,6 +79,7 @@ class CalculationApiTests {
 	@Autowired UserRepository users;
 	@Autowired PasswordEncoder encoder;
 	@Autowired JsonMapper json;
+	@Autowired PlatformTransactionManager transactions;
 	@MockitoBean StringRedisTemplate redis;
 
 	@DynamicPropertySource
@@ -86,6 +91,8 @@ class CalculationApiTests {
 		String root = "http://127.0.0.1:" + STUB.getAddress().getPort();
 		registry.add("EVENU_AI_BASE_URL", () -> root);
 		registry.add("EVENU_ARRIVAL_ROUTE_URL", () -> root + "/routes");
+		registry.add("EVENU_ARRIVAL_ROUTE_DETAIL_URL", () -> root + "/details");
+		registry.add("evenu.kakao-map.category-url", () -> root + "/nearby");
 		registry.add("evenu.kakao-map.keyword-url", () -> root + "/places");
 		registry.add("KAKAO_MAP_REST_API_KEY", () -> "stub-map-key");
 	}
@@ -154,6 +161,8 @@ class CalculationApiTests {
 				.content("{\"purposes\":[\"CAFE\"]}")).andExpect(status().isNoContent());
 		mvc.perform(get(RESULTS, r.id()).session(r.host())).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.error_code").value("RECOMMENDATIONS_STALE"));
+		mvc.perform(get(RESULTS + "/hub1/routes", r.id()).session(r.host())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.error_code").value("RECOMMENDATIONS_STALE"));
 		mode = "blocked";
 		String second = start(r);
 		try {
@@ -214,6 +223,141 @@ class CalculationApiTests {
 		String second = start(fixture);
 		await(fixture, second, "COMPLETED");
 		mvc.perform(get(RESULTS, fixture.id()).session(fixture.host())).andExpect(jsonPath("$.calculation_id").value(second));
+	}
+
+	@Test
+	void resultDetailsAndSharingUseOnlyCurrentAuthorizedData() throws Exception {
+		var room = room(2);
+		var other = room(2);
+		String calculation = start(room);
+		await(room, calculation, "COMPLETED");
+		String root = "/api/v1/meetings/" + room.id();
+		String detail = root + "/recommendations/hub1";
+		String confirmation = root + "/confirmation";
+		String selection = "{\"candidate_id\":\"hub1\"}";
+		mvc.perform(get(detail + "/routes").session(other.host())).andExpect(status().isForbidden());
+		mvc.perform(get(root + "/recommendations/another/routes").session(room.member())).andExpect(status().isNotFound());
+		mvc.perform(get(detail + "/routes").session(room.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.routes.length()").value(2))
+				.andExpect(jsonPath("$.routes[0].fare").value(1400))
+				.andExpect(jsonPath("$.routes[0].segments[0].duration_min").value(2))
+				.andExpect(jsonPath("$.routes[0].segments[0].raw_geometry").doesNotExist());
+		String invite = jdbc.queryForObject("SELECT invite_code FROM meetings WHERE id=?", String.class, room.id());
+		var guest = mvc.perform(get("/api/v1/invitations/{code}", invite)).andExpect(status().isOk())
+				.andReturn().getResponse().getCookie("__Host-EVENU_GUEST");
+		var joined = mvc.perform(post("/api/v1/invitations/{code}/participants/guest", invite).cookie(guest)
+				.contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"게스트\"}"))
+				.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+		mvc.perform(get(detail + "/routes").cookie(guest)).andExpect(status().isOk());
+		long guestId = json.readTree(joined).path("participant_id").longValue();
+		mvc.perform(delete(root + "/participants/{participant}", guestId).session(room.host())).andExpect(status().isNoContent());
+		mvc.perform(get(detail + "/routes").cookie(guest)).andExpect(status().isForbidden());
+		mode = "unsupported_detail";
+		mvc.perform(get(detail + "/routes").session(room.member())).andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.error_code").value("ROUTE_DETAIL_UNAVAILABLE"));
+		mode = "normal";
+		mvc.perform(get(detail + "/nearby").session(room.member()).param("category", "RESTAURANT"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.places[0].distance_m").value(200))
+				.andExpect(jsonPath("$.places[0].walking_time_min").value(org.hamcrest.Matchers.nullValue()));
+		mode = "nearby_error";
+		mvc.perform(get(detail + "/nearby").session(room.member()).param("category", "CAFE"))
+				.andExpect(status().isBadGateway()).andExpect(jsonPath("$.error_code").value("PLACE_API_ERROR"));
+		mvc.perform(post(confirmation).session(room.member()).contentType(MediaType.APPLICATION_JSON).content(selection))
+				.andExpect(status().isForbidden());
+		mode = "normal";
+
+		var start = new CountDownLatch(1);
+		String code;
+		try (var workers = Executors.newFixedThreadPool(2)) {
+			var first = workers.submit(() -> confirm(start, confirmation, room.host(), selection));
+			var second = workers.submit(() -> confirm(start, confirmation, room.host(), selection));
+			start.countDown();
+			var a = first.get(10, TimeUnit.SECONDS);
+			var b = second.get(10, TimeUnit.SECONDS);
+			assertThat(java.util.List.of(a.getStatus(), b.getStatus())).containsExactlyInAnyOrder(200, 409);
+			code = json.readTree((a.getStatus() == 200 ? a : b).getContentAsString()).path("share_code").stringValue();
+		}
+		String publicUrl = "/api/v1/public/results/" + code;
+		mvc.perform(get(publicUrl)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.confirmed_candidate.place_name").value("역"))
+				.andExpect(jsonPath("$.recommendations[0].participant_times").doesNotExist())
+				.andExpect(jsonPath("$.recommendations[0].candidate_id").doesNotExist());
+		var training = jdbc.queryForObject("SELECT training_data FROM meeting_confirmations WHERE meeting_id=? AND valid=TRUE",
+				String.class, room.id());
+		assertThat(training).contains("meeting_day", "participant_count", "recorded_at", "\"cost\":12")
+				.doesNotContain("participant_times", "nickname", "origin");
+		mvc.perform(get(root).session(room.member())).andExpect(jsonPath("$.confirmed_candidate.rank").value(1));
+		var cancelStart = new CountDownLatch(1);
+		try (var workers = Executors.newFixedThreadPool(2)) {
+			var first = workers.submit(() -> cancel(cancelStart, confirmation, room.host()));
+			var second = workers.submit(() -> cancel(cancelStart, confirmation, room.host()));
+			cancelStart.countDown();
+			var a = first.get(10, TimeUnit.SECONDS);
+			var b = second.get(10, TimeUnit.SECONDS);
+			assertThat(java.util.List.of(a.getStatus(), b.getStatus())).containsExactlyInAnyOrder(200, 409);
+			assertThat(json.readTree((a.getStatus() == 200 ? a : b).getContentAsString()).path("status").stringValue())
+					.isEqualTo("RESULT");
+		}
+		mvc.perform(get(publicUrl)).andExpect(status().isNotFound());
+
+		String nextCode = json.readTree(mvc.perform(post(confirmation).session(room.host()).contentType(MediaType.APPLICATION_JSON)
+				.content(selection)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+				.path("share_code").stringValue();
+		assertThat(nextCode).isNotEqualTo(code);
+		jdbc.update("UPDATE meetings SET status='PAST', meeting_at=? WHERE id=?",
+				LocalDateTime.now(ZoneOffset.UTC).minusDays(1), room.id());
+		mvc.perform(get("/api/v1/public/results/{code}", nextCode)).andExpect(status().isOk());
+		jdbc.update("UPDATE meetings SET meeting_at=? WHERE id=?", LocalDateTime.now(ZoneOffset.UTC).minusDays(31), room.id());
+		mvc.perform(get("/api/v1/public/results/{code}", nextCode)).andExpect(status().isGone());
+		mvc.perform(delete(root).session(room.host())).andExpect(status().isNoContent());
+		mvc.perform(get("/api/v1/public/results/{code}", nextCode)).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void sseDeliversCommittedChangesWithoutPrivateFields() throws Exception {
+		var room = room(2);
+		String root = "/api/v1/meetings/" + room.id();
+		mvc.perform(get(root + "/events").accept(MediaType.TEXT_EVENT_STREAM)).andExpect(status().isForbidden());
+		var stream = mvc.perform(get(root + "/events").session(room.host()).accept(MediaType.TEXT_EVENT_STREAM))
+				.andExpect(status().isOk()).andExpect(request().asyncStarted()).andReturn();
+		new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+			try {
+				mvc.perform(patch(root).session(room.host()).contentType(MediaType.APPLICATION_JSON)
+						.content("{\"name\":\"롤백\"}")).andExpect(status().isNoContent());
+			} catch (Exception exception) {
+				throw new AssertionError(exception);
+			}
+			transaction.setRollbackOnly();
+		});
+		assertThat(stream.getResponse().getContentAsString()).doesNotContain("MEETING_UPDATED");
+		mvc.perform(patch(root).session(room.host()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"새 이름\"}")).andExpect(status().isNoContent());
+		assertThat(jdbc.queryForObject("SELECT name FROM meetings WHERE id=?", String.class, room.id())).isEqualTo("새 이름");
+		assertThat(stream.getResponse().getContentAsString()).contains("event:MEETING_UPDATED").doesNotContain("새 이름", "lat");
+		String calculation = start(room);
+		await(room, calculation, "COMPLETED");
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+		while (!stream.getResponse().getContentAsString().contains("event:CALCULATION_COMPLETED")
+				&& System.nanoTime() < deadline) {
+			Thread.sleep(20);
+		}
+		assertThat(stream.getResponse().getContentAsString()).contains("event:CALCULATION_STARTED",
+				"event:CALCULATION_PROGRESS", "event:CALCULATION_COMPLETED");
+		mvc.perform(delete(root).session(room.host())).andExpect(status().isNoContent());
+		assertThat(stream.getResponse().getContentAsString()).contains("event:MEETING_DELETED");
+	}
+
+	private org.springframework.mock.web.MockHttpServletResponse confirm(CountDownLatch start, String url,
+			MockHttpSession session, String selection) throws Exception {
+		assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+		return mvc.perform(post(url).session(session).contentType(MediaType.APPLICATION_JSON).content(selection))
+				.andReturn().getResponse();
+	}
+
+	private org.springframework.mock.web.MockHttpServletResponse cancel(CountDownLatch start, String url,
+			MockHttpSession session) throws Exception {
+		assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+		return mvc.perform(delete(url).session(session)).andReturn().getResponse();
 	}
 
 	private ResultActions begin(Fixture fixture, MockHttpSession caller, boolean exclude) throws Exception {
@@ -315,6 +459,24 @@ class CalculationApiTests {
 				};
 				reply(exchange, 200, Map.of("meeting_id", body.path("meeting_id").stringValue(), "candidates", candidates));
 			});
+			server.createContext("/details", exchange -> {
+				JsonNode body = read(exchange);
+				var route = new java.util.HashMap<String, Object>(Map.of("status", "ok",
+						"arrive_at", body.path("arrive_at").stringValue(), "total_time", 900,
+						"walking_time", 120, "transfer_count", 1, "fare", 1400,
+						"segments", java.util.List.of(Map.of("type", "WALK", "duration", 120, "raw_geometry", "secret"))));
+				if ("unsupported_detail".equals(mode)) route.remove("segments");
+				reply(exchange, 200, route);
+			});
+			server.createContext("/nearby", exchange -> {
+				if ("nearby_error".equals(mode)) {
+					reply(exchange, 502, Map.of("upstream", "secret"));
+					return;
+				}
+				reply(exchange, 200, Map.of("meta", Map.of("total_count", 1), "documents", java.util.List.of(
+						Map.of("id", "99", "place_name", "음식점", "category_name", "음식", "place_url", "https://example.test",
+								"distance", "200"))));
+			});
 			server.createContext("/routes", exchange -> {
 				JsonNode body = read(exchange);
 				String behavior = mode;
@@ -361,7 +523,7 @@ class CalculationApiTests {
 						"top_recommendations", java.util.List.of(Map.of(
 								"rank", 1, "candidate_id", "hub1", "label_type", "fairest", "label", "공평",
 								"metrics", Map.of("avg_total_time_min", 16.6, "max_gap_min", 0, "avg_transfer_count", 1),
-								"user_breakdown", times, "reason", "이동 부담이 비슷합니다.", "reason_source", "template"))));
+								"user_breakdown", times, "reason", "이동 부담이 비슷합니다.", "reason_source", "template", "scores", Map.of("cost", 12)))));
 			});
 			return server;
 		} catch (IOException exception) {

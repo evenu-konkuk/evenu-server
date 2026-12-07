@@ -39,6 +39,9 @@ public enum ErrorCode {
 	ROUTE_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "도착 시각 기준 경로 제공자가 설정되지 않았습니다."),
 	PLACE_API_ERROR(HttpStatus.BAD_GATEWAY, "장소 검색에 실패했습니다."),
 	PLACE_API_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "장소 검색 응답 시간이 초과되었습니다."),
+	CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "최신 결과에서 후보를 찾을 수 없습니다."),
+	SHARE_NOT_FOUND(HttpStatus.NOT_FOUND, "공유 결과를 찾을 수 없습니다."),
+	ROUTE_DETAIL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "도착 시각 기준 경로 상세를 제공할 수 없습니다."),
 	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 
 	private final HttpStatus status;

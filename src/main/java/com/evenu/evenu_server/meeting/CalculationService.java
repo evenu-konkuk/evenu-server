@@ -26,14 +26,16 @@ class CalculationService {
 	private final ParticipantService participants;
 	private final JsonMapper json;
 	private final long deadlineSeconds;
+	private final MeetingEvents events;
 
-	CalculationService(JdbcTemplate jdbc, MeetingRoomStore rooms, ParticipantService participants, JsonMapper json,
+	CalculationService(JdbcTemplate jdbc, MeetingRoomStore rooms, ParticipantService participants, JsonMapper json, MeetingEvents events,
 			@Value("${evenu.calculation.deadline-seconds:300}") long deadlineSeconds) {
 		this.jdbc = jdbc;
 		this.rooms = rooms;
 		this.participants = participants;
 		this.json = json;
 		this.deadlineSeconds = deadlineSeconds;
+		this.events = events;
 	}
 
 	@Transactional
@@ -71,6 +73,7 @@ class CalculationService {
 				VALUES (?, ?, 'RUNNING', 'CHECKING_ORIGINS', ?, ?)
 				""", id, meetingId, json.writeValueAsString(snapshot), utcNow().plusSeconds(deadlineSeconds));
 		jdbc.update("UPDATE meetings SET status = 'CALCULATING' WHERE id = ?", meetingId);
+		events.publish(meetingId, "CALCULATION_STARTED", null, id, "RUNNING", "CHECKING_ORIGINS");
 		return new Started(id, meetingId, "RUNNING", "CHECKING_ORIGINS");
 	}
 
@@ -94,10 +97,18 @@ class CalculationService {
 	@Transactional(readOnly = true)
 	public JsonNode recommendations(long meetingId, Long userId, String guestHash) {
 		var room = participants.requireParticipant(meetingId, userId, guestHash);
-		Latest latest = latest(meetingId);
+		JsonNode result = current(room);
+		for (JsonNode candidate : result.path("recommendations")) {
+			((tools.jackson.databind.node.ObjectNode) candidate).remove("_cost");
+		}
+		return result;
+	}
+
+	JsonNode current(MeetingRoomStore.Room room) {
 		if (room.status() == MeetingStatus.CALCULATING) {
 			throw new BusinessException(ErrorCode.CALCULATION_IN_PROGRESS);
 		}
+		Latest latest = latest(room.id());
 		if (latest == null || !"COMPLETED".equals(latest.status()) || latest.result() == null) {
 			throw new BusinessException(ErrorCode.RECOMMENDATIONS_NOT_FOUND);
 		}
@@ -105,6 +116,15 @@ class CalculationService {
 			throw new BusinessException(ErrorCode.RECOMMENDATIONS_STALE);
 		}
 		return json.readTree(latest.result());
+	}
+
+	static JsonNode candidate(JsonNode result, String candidateId) {
+		for (JsonNode candidate : result.path("recommendations")) {
+			if (candidateId.equals(candidate.path("candidate_id").asString(""))) {
+				return candidate;
+			}
+		}
+		throw new BusinessException(ErrorCode.CANDIDATE_NOT_FOUND);
 	}
 
 	List<Ticket> overdue() {
@@ -135,10 +155,15 @@ class CalculationService {
 				""", now, ticket.id(), now) == 1;
 	}
 
-	boolean stage(Ticket ticket, String stage) {
-		return jdbc.update("""
+	@Transactional
+	public boolean stage(Ticket ticket, String stage) {
+		boolean changed = jdbc.update("""
 				UPDATE meeting_calculations SET stage = ? WHERE id = ? AND status = 'RUNNING' AND deadline_at > ?
 				""", stage, ticket.id(), utcNow()) == 1;
+		if (changed) {
+			events.publish(ticket.meetingId(), "CALCULATION_PROGRESS", null, publicId(ticket), "RUNNING", stage);
+		}
+		return changed;
 	}
 
 	@Transactional
@@ -173,6 +198,7 @@ class CalculationService {
 			failure = ErrorCode.INVALID_MEETING_STATE;
 		}
 		String status = failure == null ? "COMPLETED" : "FAILED";
+		String publicId = publicId(ticket);
 		jdbc.update("""
 				UPDATE meeting_calculations SET status = ?, stage = ?, error_code = ?, result = ?, snapshot = NULL
 				WHERE id = ?
@@ -188,9 +214,14 @@ class CalculationService {
 		} else {
 			jdbc.update("UPDATE meetings SET status = 'WAITING' WHERE id = ? AND status = 'CALCULATING'", room.id());
 		}
+		events.publish(room.id(), "CALCULATION_" + status, null, publicId, status, status);
 	}
 
-	private Latest latest(long meetingId) {
+	private String publicId(Ticket ticket) {
+		return jdbc.queryForObject("SELECT calculation_id FROM meeting_calculations WHERE id = ?", String.class, ticket.id());
+	}
+
+	Latest latest(long meetingId) {
 		return jdbc.query("""
 				SELECT id, status, result, deadline_at, snapshot FROM meeting_calculations
 				WHERE meeting_id = ? ORDER BY id DESC LIMIT 1
@@ -238,6 +269,6 @@ class CalculationService {
 	record Work(Ticket ticket, String calculationId, String snapshot) {
 	}
 
-	private record Latest(long id, String status, String result, LocalDateTime deadline, String snapshot) {
+	record Latest(long id, String status, String result, LocalDateTime deadline, String snapshot) {
 	}
 }

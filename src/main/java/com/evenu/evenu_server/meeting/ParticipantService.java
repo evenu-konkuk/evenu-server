@@ -29,14 +29,16 @@ class ParticipantService {
 	private final SimpleJdbcInsert participantInsert;
 	private final ParticipantOriginStore origins;
 	private final MeetingRoomStore rooms;
+	private final MeetingEvents events;
 
 	ParticipantService(JdbcTemplate jdbc, UserRepository users, MeetingLifecycle lifecycle,
-			ParticipantOriginStore origins, MeetingRoomStore rooms) {
+			ParticipantOriginStore origins, MeetingRoomStore rooms, MeetingEvents events) {
 		this.jdbc = jdbc;
 		this.users = users;
 		this.lifecycle = lifecycle;
 		this.origins = origins;
 		this.rooms = rooms;
+		this.events = events;
 		this.participantInsert = new SimpleJdbcInsert(jdbc).withTableName("meeting_participants")
 				.usingGeneratedKeyColumns("id")
 				.usingColumns("meeting_id", "user_id", "guest_token_hash", "label", "nickname", "origin_status");
@@ -80,7 +82,17 @@ class ParticipantService {
 		return new MeetingDetail(room.id(), room.name(), lifecycle.displayTime(room.meetingAt()), purposes, room.capacity(),
 				room.status(), hostParticipantId, summary.participantCount(), summary.originCompletedCount(),
 				room.needsRecalculation(),
-				summary.participants());
+				summary.participants(), confirmedCandidate(meetingId));
+	}
+
+	private ConfirmationService.Selected confirmedCandidate(long meetingId) {
+		return jdbc.query("""
+				SELECT c.candidate_id, m.confirmed_place_name, c.candidate_rank
+				FROM meeting_confirmations c JOIN meetings m ON m.id = c.meeting_id
+				WHERE c.meeting_id = ? AND c.valid=TRUE
+				""", rows -> {
+			return rows.next() ? new ConfirmationService.Selected(rows.getString(1), rows.getString(2), rows.getInt(3)) : null;
+		}, meetingId);
 	}
 
 	@Transactional(readOnly = true)
@@ -111,6 +123,7 @@ class ParticipantService {
 		boolean needsRecalculation = room.needsRecalculation();
 		if (!origin.equals(previous)) {
 			origins.save(participant.participantId(), origin, previous != null);
+			events.publish(meetingId, "ORIGIN_UPDATED", participant.participantId(), null, room.status().name(), null);
 			needsRecalculation = rooms.markResultStale(room);
 		}
 		return new OriginUpdated(participant.participantId(), "COMPLETED", needsRecalculation);
@@ -168,6 +181,7 @@ class ParticipantService {
 		if (applied) {
 			rooms.markResultStale(room);
 		}
+		events.publish(room.id(), "PARTICIPANT_JOINED", id, null, room.status().name(), null);
 		return new JoinedParticipant(room.id(), id, nickname, applied);
 	}
 
@@ -204,6 +218,8 @@ class ParticipantService {
 			MeetingStatus status, @JsonProperty("host_participant_id") long hostParticipantId,
 			@JsonProperty("participant_count") int participantCount,
 			@JsonProperty("origin_completed_count") int originCompletedCount,
-			@JsonProperty("needs_recalculation") boolean needsRecalculation, List<ParticipantView> participants) {
+			@JsonProperty("needs_recalculation") boolean needsRecalculation, List<ParticipantView> participants,
+			@JsonProperty("confirmed_candidate") @com.fasterxml.jackson.annotation.JsonInclude(
+					com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) ConfirmationService.Selected confirmedCandidate) {
 	}
 }
