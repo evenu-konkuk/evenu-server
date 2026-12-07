@@ -1,7 +1,6 @@
 package com.evenu.evenu_server.auth;
 
 import java.util.Locale;
-import java.util.regex.Pattern;
 
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
@@ -20,8 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class AuthService {
 
-	private static final Pattern LETTER = Pattern.compile("[A-Za-z]");
-	private static final Pattern DIGIT = Pattern.compile("[0-9]");
 
 	private final UserRepository users;
 	private final PasswordEncoder passwordEncoder;
@@ -41,7 +38,7 @@ class AuthService {
 	@Transactional
 	public SignupResult signup(SignupRequest request) {
 		String email = normalizeEmail(request.email());
-		String nickname = validateNickname(request.nickname());
+		String nickname = CredentialPolicy.nickname(request.nickname());
 		validatePassword(request.password(), request.passwordConfirm());
 		SignupRequest.Agreements agreements = validateAgreements(request.agreements());
 
@@ -68,18 +65,8 @@ class AuthService {
 		return email;
 	}
 
-	private static String validateNickname(String input) {
-		String nickname = input == null ? "" : input.strip();
-		int length = nickname.codePointCount(0, nickname.length());
-		if (length < 2 || length > 10) {
-			throw new BusinessException(ErrorCode.INVALID_REQUEST, "닉네임은 2~10자여야 합니다.");
-		}
-		return nickname;
-	}
-
 	static void validatePassword(String password, String confirmation) {
-		if (password == null || password.codePointCount(0, password.length()) < 8
-				|| !LETTER.matcher(password).find() || !DIGIT.matcher(password).find()) {
+		if (!CredentialPolicy.validPassword(password)) {
 			throw new BusinessException(ErrorCode.INVALID_REQUEST, "비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다.");
 		}
 		if (!password.equals(confirmation)) {

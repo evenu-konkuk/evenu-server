@@ -76,7 +76,7 @@ class KakaoLoginConfiguration {
 						throw new OAuth2AuthenticationException("invalid_kakao_user");
 					}
 					return users.findByKakaoUserId(kakaoId)
-							.map(user -> new KakaoPrincipal(user.getId()))
+							.map(user -> new KakaoPrincipal(user.getId(), user.getSessionVersion()))
 							.orElseThrow(() -> new OAuth2AuthenticationException("kakao_user_not_registered"));
 				}))
 				.successHandler((request, response, authentication) -> response.sendRedirect(frontendUrl))
@@ -97,7 +97,7 @@ class KakaoLoginConfiguration {
 		return uri.toASCIIString();
 	}
 
-	private record KakaoPrincipal(long userId) implements OAuth2User, AuthenticatedUser, Serializable {
+	private record KakaoPrincipal(long userId, long sessionVersion) implements OAuth2User, AuthenticatedUser, Serializable {
 
 		@Override
 		public String loginType() {

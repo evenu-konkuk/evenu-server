@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -14,6 +15,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.session.web.http.CookieHttpSessionIdResolver;
@@ -49,7 +51,7 @@ class AuthSecurityConfig {
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts,
-			ObjectProvider<KakaoLoginConfiguration> kakaoLogin, JsonMapper json) {
+			ObjectProvider<KakaoLoginConfiguration> kakaoLogin, JsonMapper json, JdbcTemplate jdbc, AuthSession sessions) {
 		KakaoLoginConfiguration kakao = kakaoLogin.getIfAvailable();
 		if (kakao != null) {
 			http.oauth2Login(kakao::configure);
@@ -59,7 +61,8 @@ class AuthSecurityConfig {
 		var joinMember = paths.matcher(HttpMethod.POST, "/api/v1/invitations/{inviteCode}/participants/user");
 		var joinGuest = paths.matcher(HttpMethod.POST, "/api/v1/invitations/{inviteCode}/participants/guest");
 		var memberApis = new OrRequestMatcher(paths.matcher("/api/v1/members/me/origins"),
-				paths.matcher("/api/v1/members/me/origins/{originId}"), paths.matcher("/api/v1/members/me/meetings"));
+				paths.matcher("/api/v1/members/me/origins/{originId}"), paths.matcher("/api/v1/members/me/meetings"),
+				paths.matcher("/api/v1/members/me"), paths.matcher("/api/v1/members/me/password"));
 		var putParticipantOrigin = paths.matcher(HttpMethod.PUT, "/api/v1/meetings/{meetingId}/participants/me/origin");
 		var manageMeeting = new OrRequestMatcher(paths.matcher(HttpMethod.PATCH, "/api/v1/meetings/{meetingId}"),
 				paths.matcher(HttpMethod.DELETE, "/api/v1/meetings/{meetingId}"),
@@ -68,6 +71,7 @@ class AuthSecurityConfig {
 		var confirm = new OrRequestMatcher(paths.matcher(HttpMethod.POST, "/api/v1/meetings/{meetingId}/confirmation"),
 				paths.matcher(HttpMethod.DELETE, "/api/v1/meetings/{meetingId}/confirmation"));
 		return http
+				.addFilterAfter(new AccountSessionFilter(jdbc, sessions), SecurityContextHolderFilter.class)
 				.securityContext(security -> security.securityContextRepository(contexts))
 				.requestCache(AbstractHttpConfigurer::disable)
 				.logout(AbstractHttpConfigurer::disable)

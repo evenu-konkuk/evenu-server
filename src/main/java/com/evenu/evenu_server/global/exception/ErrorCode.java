@@ -42,6 +42,11 @@ public enum ErrorCode {
 	CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "최신 결과에서 후보를 찾을 수 없습니다."),
 	SHARE_NOT_FOUND(HttpStatus.NOT_FOUND, "공유 결과를 찾을 수 없습니다."),
 	ROUTE_DETAIL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "도착 시각 기준 경로 상세를 제공할 수 없습니다."),
+	PASSWORD_CHANGE_UNAVAILABLE(HttpStatus.FORBIDDEN, "이메일 로그인 세션에서만 비밀번호를 변경할 수 있습니다."),
+	CURRENT_PASSWORD_INCORRECT(HttpStatus.UNAUTHORIZED, "현재 비밀번호가 올바르지 않습니다."),
+	INVALID_NEW_PASSWORD(HttpStatus.UNPROCESSABLE_CONTENT, "새 비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다."),
+	PASSWORD_CONFIRM_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "새 비밀번호 확인이 일치하지 않습니다."),
+	ACCOUNT_REAUTHENTICATION_REQUIRED(HttpStatus.FORBIDDEN, "카카오 탈퇴에는 별도의 카카오 재인증이 필요합니다."),
 	INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다.");
 
 	private final HttpStatus status;

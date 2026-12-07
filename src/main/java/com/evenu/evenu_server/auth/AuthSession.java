@@ -11,7 +11,7 @@ import org.springframework.session.web.http.CookieHttpSessionIdResolver;
 import org.springframework.stereotype.Component;
 
 @Component
-class AuthSession {
+public class AuthSession {
 
 	private final ChangeSessionIdAuthenticationStrategy rotateId = new ChangeSessionIdAuthenticationStrategy();
 	private final SecurityContextLogoutHandler logout = new SecurityContextLogoutHandler();
@@ -32,7 +32,7 @@ class AuthSession {
 		contexts.saveContext(context, request, response);
 	}
 
-	void end(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
+	public void end(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
 		boolean hadSession = request.getSession(false) != null;
 		logout.logout(request, response, authentication);
 		if (!hadSession) {

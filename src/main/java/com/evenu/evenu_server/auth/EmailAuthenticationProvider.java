@@ -50,7 +50,7 @@ class EmailAuthenticationProvider implements AuthenticationProvider {
 			throw new BadCredentialsException(ErrorCode.INVALID_CREDENTIALS.message());
 		}
 		return UsernamePasswordAuthenticationToken.authenticated(
-				new LoginPrincipal(user.getId(), user.getNickname()), null, List.of());
+				new LoginPrincipal(user.getId(), user.getNickname(), user.getSessionVersion()), null, List.of());
 	}
 
 	@Override
@@ -58,7 +58,7 @@ class EmailAuthenticationProvider implements AuthenticationProvider {
 		return UsernamePasswordAuthenticationToken.class.isAssignableFrom(authentication);
 	}
 
-	record LoginPrincipal(long userId, String nickname) implements AuthenticatedUser, Serializable {
+	record LoginPrincipal(long userId, String nickname, long sessionVersion) implements AuthenticatedUser, Serializable {
 		@Override
 		public String loginType() {
 			return "EMAIL";

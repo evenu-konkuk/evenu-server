@@ -72,9 +72,14 @@ class PasswordResetService {
 		if (stored.used() || !stored.expiresAt().isAfter(now)) {
 			throw invalidToken();
 		}
-		users.findById(stored.userId()).orElseThrow(PasswordResetService::invalidToken)
-				.changePasswordHash(passwordEncoder.encode(newPassword));
+		int changed = jdbc.update("""
+				UPDATE users SET password_hash=?, session_version=session_version+1 WHERE id=?
+				""", passwordEncoder.encode(newPassword), stored.userId());
+		if (changed == 0) {
+			throw invalidToken();
+		}
 		jdbc.update("UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?", Timestamp.from(now), hash);
+		events.publishEvent(new MemberSessionsRevoked(stored.userId()));
 	}
 
 	private static String hash(String token) {

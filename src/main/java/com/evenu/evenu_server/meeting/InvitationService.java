@@ -29,14 +29,14 @@ class InvitationService {
 
 	InvitationDetail detail(String inviteCode, Long userId, String guestHash) {
 		return jdbc.query("""
-				SELECT m.id, m.name, m.invite_code, host.nickname, m.meeting_at, m.capacity, m.status, purpose.purpose,
+				SELECT m.id, m.name, m.invite_code, COALESCE(host.nickname, '탈퇴한 사용자') AS nickname, m.meeting_at, m.capacity, m.status, purpose.purpose,
 				       (SELECT COUNT(*) FROM meeting_participants p WHERE p.meeting_id = m.id) AS participant_count,
 				       EXISTS (SELECT 1 FROM meeting_participants p
 				               WHERE p.meeting_id = m.id AND p.user_id = ?) AS member_joined,
 				       EXISTS (SELECT 1 FROM meeting_participants p
 				               WHERE p.meeting_id = m.id AND p.guest_token_hash = ?) AS guest_joined
 				FROM meetings m
-				JOIN users host ON host.id = m.host_user_id
+				LEFT JOIN meeting_participants host ON host.meeting_id = m.id AND host.label = 'A'
 				LEFT JOIN meeting_purposes purpose ON purpose.meeting_id = m.id
 				WHERE m.invite_code = ? AND m.status <> 'DELETED'
 				ORDER BY purpose.purpose
