@@ -87,7 +87,8 @@ class CalculationController {
 
 	record Recommendation(int rank, @JsonProperty("candidate_id") String candidateId,
 			@JsonProperty("place_name") String placeName, @JsonProperty("hub_type") String hubType,
-			BigDecimal lat, BigDecimal lng, @JsonProperty("label_type") String labelType, String label, Metrics metrics,
+			BigDecimal lat, BigDecimal lng, @JsonProperty("transit_lines") List<String> transitLines,
+			@JsonProperty("label_type") String labelType, String label, Metrics metrics,
 			@JsonProperty("participant_times") List<ParticipantTime> participantTimes, String reason,
 			@JsonProperty("reason_source") String reasonSource) {
 	}
