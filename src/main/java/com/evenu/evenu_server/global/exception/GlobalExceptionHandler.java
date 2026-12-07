@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -22,7 +23,7 @@ class GlobalExceptionHandler {
 
 	@ExceptionHandler(BusinessException.class)
 	ResponseEntity<ErrorResponse> businessError(BusinessException exception) {
-		return ResponseEntity.status(exception.code().status())
+		return ResponseEntity.status(exception.code().status()).contentType(MediaType.APPLICATION_JSON)
 				.body(ErrorResponse.of(exception.code(), exception.getMessage()));
 	}
 

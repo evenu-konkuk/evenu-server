@@ -24,11 +24,13 @@ class MeetingManagementService {
 	private final JdbcTemplate jdbc;
 	private final MeetingRoomStore rooms;
 	private final MeetingLifecycle lifecycle;
+	private final MeetingEvents events;
 
-	MeetingManagementService(JdbcTemplate jdbc, MeetingRoomStore rooms, MeetingLifecycle lifecycle) {
+	MeetingManagementService(JdbcTemplate jdbc, MeetingRoomStore rooms, MeetingLifecycle lifecycle, MeetingEvents events) {
 		this.jdbc = jdbc;
 		this.rooms = rooms;
 		this.lifecycle = lifecycle;
+		this.events = events;
 	}
 
 	@Transactional
@@ -55,12 +57,16 @@ class MeetingManagementService {
 
 		boolean purposesChanged = patch.has("purposes") && replacePurposes(meetingId, patch.get("purposes"));
 		boolean timeChanged = !meetingAt.equals(room.meetingAt());
-		if (!name.equals(room.name()) || capacity != room.capacity() || timeChanged) {
+		boolean fieldsChanged = !name.equals(room.name()) || capacity != room.capacity() || timeChanged;
+		if (fieldsChanged) {
 			jdbc.update("UPDATE meetings SET name = ?, capacity = ?, meeting_at = ? WHERE id = ?",
 					name, capacity, LocalDateTime.ofInstant(meetingAt, ZoneOffset.UTC), meetingId);
 		}
 		if (purposesChanged || timeChanged) {
 			rooms.markResultStale(room);
+		}
+		if (fieldsChanged || purposesChanged) {
+			events.publish(meetingId, "MEETING_UPDATED", null, null, room.status().name(), null);
 		}
 	}
 
@@ -68,6 +74,7 @@ class MeetingManagementService {
 	public void delete(long meetingId, long userId) {
 		lockAsHost(meetingId, userId);
 		jdbc.update("DELETE FROM meetings WHERE id = ?", meetingId);
+		events.publish(meetingId, "MEETING_DELETED", null, null, null, null);
 	}
 
 	@Transactional
@@ -88,6 +95,7 @@ class MeetingManagementService {
 			throw new BusinessException(ErrorCode.CANNOT_REMOVE_HOST);
 		}
 		jdbc.update("DELETE FROM meeting_participants WHERE meeting_id = ? AND id = ?", meetingId, participantId);
+		events.publish(meetingId, "PARTICIPANT_REMOVED", participantId, null, room.status().name(), null);
 		if (participant.originCompleted()) {
 			rooms.markResultStale(room);
 		}
