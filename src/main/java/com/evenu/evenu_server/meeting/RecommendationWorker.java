@@ -37,7 +37,6 @@ import tools.jackson.databind.json.JsonMapper;
 class RecommendationWorker {
 
 	private static final Logger LOG = LoggerFactory.getLogger(RecommendationWorker.class);
-	private static final int MAX_CANDIDATES = 8;
 	private static final int TOP_K = 3;
 	private static final Map<String, String> AI_PURPOSE = Map.of(
 			"MEAL", "식사", "CAFE", "카페", "DRINK", "술자리", "STUDY", "스터디", "ACTIVITY", "놀거리", "ANY", "상관없음");
@@ -45,18 +44,23 @@ class RecommendationWorker {
 	private final CalculationService calculations;
 	private final ExternalHttp http;
 	private final JsonMapper json;
-	private final String aiBase;
+	private final AiRecommendationClient ai;
+	private final int maxCandidates;
 	private final String routeUrl;
 	private final String routeKey;
 
 	RecommendationWorker(CalculationService calculations, ExternalHttp http, JsonMapper json,
-			@Value("${EVENU_AI_BASE_URL:}") String aiBase,
+			AiRecommendationClient ai, @Value("${EVENU_AI_MAX_CANDIDATES:8}") int maxCandidates,
 			@Value("${EVENU_ARRIVAL_ROUTE_URL:}") String routeUrl,
 			@Value("${EVENU_ARRIVAL_ROUTE_API_KEY:}") String routeKey) {
 		this.calculations = calculations;
 		this.http = http;
 		this.json = json;
-		this.aiBase = aiBase.replaceAll("/+$", "");
+		this.ai = ai;
+		if (maxCandidates < 1 || maxCandidates > 40) {
+			throw new IllegalArgumentException("EVENU_AI_MAX_CANDIDATES must be between 1 and 40");
+		}
+		this.maxCandidates = maxCandidates;
 		this.routeUrl = routeUrl;
 		this.routeKey = routeKey;
 	}
@@ -93,18 +97,22 @@ class RecommendationWorker {
 		if (!calculations.stage(work.ticket(), "SELECTING_CANDIDATES")) {
 			return null;
 		}
-		JsonNode response = ai("/ai/v1/candidates", Map.of("meeting_id", meeting, "max_candidates", MAX_CANDIDATES,
+		if (snapshot.origins().size() < 2 || snapshot.origins().size() > 10) {
+			throw new BusinessException(ErrorCode.INVALID_REQUEST);
+		}
+		JsonNode response = ai.candidates(Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
+				"max_candidates", maxCandidates,
 				"users", snapshot.origins().stream().map(origin -> Map.of("user_id", origin.externalId(),
 						"lat", origin.lat(), "lng", origin.lng())).toList()));
-		matchMeeting(response, meeting);
-		JsonNode rawCandidates = array(response, "candidates", MAX_CANDIDATES);
+		matchCalculation(response, meeting, work.calculationId());
+		JsonNode rawCandidates = array(response, "candidates", maxCandidates);
 		if (rawCandidates.isEmpty()) {
 			throw new BusinessException(ErrorCode.NO_CANDIDATES);
 		}
 		Map<String, Candidate> candidates = new LinkedHashMap<>();
 		for (JsonNode raw : rawCandidates) {
 			var candidate = new Candidate(text(raw, "candidate_id"), text(raw, "place_name"), text(raw, "hub_type"),
-					coordinate(raw, "lat", 90), coordinate(raw, "lng", 180));
+					coordinate(raw, "lat", 90), coordinate(raw, "lng", 180), transitLines(raw));
 			if (candidates.putIfAbsent(candidate.id(), candidate) != null) {
 				throw invalidAiResponse();
 			}
@@ -135,7 +143,8 @@ class RecommendationWorker {
 		if (!calculations.stage(work.ticket(), "RANKING")) {
 			return null;
 		}
-		JsonNode ranking = ai("/ai/v1/recommend", Map.of("meeting_id", meeting, "candidates", routeInputs,
+		JsonNode ranking = ai.recommend(Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
+				"candidates", routeInputs,
 				"purposes", snapshot.purposes().stream().map(AI_PURPOSE::get).toList(),
 				"options", Map.of("top_k", TOP_K, "include_reason", true)));
 		return result(work, snapshot, meeting, eligible, ranking);
@@ -180,8 +189,9 @@ class RecommendationWorker {
 	}
 
 	private JsonNode result(Work work, Snapshot snapshot, String meeting, Map<String, Candidate> candidates, JsonNode response) {
-		matchMeeting(response, meeting);
+		matchCalculation(response, meeting, work.calculationId());
 		var recommendations = new ArrayList<Recommendation>();
+		var costs = new ArrayList<BigDecimal>();
 		var used = new HashSet<String>();
 		for (JsonNode raw : array(response, "top_recommendations", TOP_K)) {
 			var candidate = candidates.get(text(raw, "candidate_id"));
@@ -190,23 +200,39 @@ class RecommendationWorker {
 					|| !raw.path("rank").canConvertToInt() || raw.path("rank").intValue() != rank) {
 				throw invalidAiResponse();
 			}
+			text(raw, "place_name");
+			text(raw, "hub_type");
+			transitLines(raw);
 			var metrics = raw.path("metrics");
+			var scores = raw.path("scores");
+			if (!scores.path("fairness_score").isIntegralNumber()) {
+				throw invalidAiResponse();
+			}
+			if (scores.hasNonNull("purpose_score")) {
+				finiteNumber(scores, "purpose_score");
+			}
+			costs.add(finiteNumber(scores, "cost"));
 			recommendations.add(new Recommendation(rank, candidate.id(), candidate.name(), candidate.hubType(),
-					candidate.lat(), candidate.lng(), text(raw, "label_type"), text(raw, "label"),
+					candidate.lat(), candidate.lng(), candidate.transitLines(),
+					choice(raw, "label_type", List.of("fairest", "purpose", "fastest")), text(raw, "label"),
 					new Metrics(number(metrics, "avg_total_time_min"), number(metrics, "max_gap_min"),
 							number(metrics, "avg_transfer_count")),
-					participantTimes(raw, snapshot.origins()), text(raw, "reason"), text(raw, "reason_source")));
+					participantTimes(raw, snapshot.origins()), optionalText(raw, "reason"),
+					optionalChoice(raw, "reason_source", List.of("llm", "template"))));
 		}
 		if (recommendations.isEmpty()) {
 			throw new BusinessException(ErrorCode.NO_AVAILABLE_CANDIDATE);
 		}
+		for (JsonNode row : array(response, "excluded", candidates.size())) {
+			if (!candidates.containsKey(text(row, "candidate_id")) || !used.add(text(row, "candidate_id"))) {
+				throw invalidAiResponse();
+			}
+			text(row, "reason");
+		}
 		JsonNode result = json.valueToTree(new RecommendationResult(snapshot.meetingId(), work.calculationId(), "RESULT",
 				text(response, "algorithm_version"), text(response, "weights_version"), recommendations));
 		for (int i = 0; i < recommendations.size(); i++) {
-			JsonNode cost = response.path("top_recommendations").get(i).path("scores").path("cost");
-			if (cost.isNumber() && Double.isFinite(cost.doubleValue())) {
-				((tools.jackson.databind.node.ObjectNode) result.path("recommendations").get(i)).set("_cost", cost);
-			}
+			((tools.jackson.databind.node.ObjectNode) result.path("recommendations").get(i)).put("_cost", costs.get(i));
 		}
 		return result;
 	}
@@ -230,18 +256,48 @@ class RecommendationWorker {
 		return times;
 	}
 
-	private JsonNode ai(String path, Map<String, Object> body) {
-		if (aiBase.isBlank()) {
-			throw new BusinessException(ErrorCode.AI_SERVER_ERROR);
-		}
-		return http.read(http.client().post().uri(URI.create(aiBase + path)).contentType(MediaType.APPLICATION_JSON).body(body),
-				ErrorCode.AI_SERVER_ERROR, ErrorCode.AI_SERVER_TIMEOUT, ErrorCode.INVALID_AI_RESPONSE);
-	}
-
-	private static void matchMeeting(JsonNode node, String meeting) {
-		if (!meeting.equals(text(node, "meeting_id"))) {
+	private static void matchCalculation(JsonNode node, String meeting, String calculation) {
+		if (!meeting.equals(text(node, "meeting_id"))
+				|| (node.hasNonNull("calculation_id") && !calculation.equals(text(node, "calculation_id")))) {
 			throw invalidAiResponse();
 		}
+	}
+
+	private static List<String> transitLines(JsonNode node) {
+		if (!node.has("transit_lines")) {
+			return List.of();
+		}
+		var lines = new ArrayList<String>();
+		for (JsonNode line : array(node, "transit_lines", 1000)) {
+			if (!line.isString()) {
+				throw invalidAiResponse();
+			}
+			lines.add(line.stringValue());
+		}
+		return lines;
+	}
+
+	private static String optionalText(JsonNode node, String key) {
+		if (!node.hasNonNull(key)) {
+			return null;
+		}
+		var field = node.path(key);
+		if (!field.isString()) {
+			throw invalidAiResponse();
+		}
+		return field.stringValue();
+	}
+
+	private static String optionalChoice(JsonNode node, String key, List<String> options) {
+		return node.hasNonNull(key) ? choice(node, key, options) : null;
+	}
+
+	private static String choice(JsonNode node, String key, List<String> options) {
+		String value = text(node, key);
+		if (!options.contains(value)) {
+			throw invalidAiResponse();
+		}
+		return value;
 	}
 
 	private static JsonNode array(JsonNode node, String key, int maximum) {
@@ -275,7 +331,15 @@ class RecommendationWorker {
 
 	private static BigDecimal number(JsonNode node, String key) {
 		JsonNode value = node.path(key);
-		if (!value.isNumber() || !Double.isFinite(value.doubleValue()) || value.decimalValue().signum() < 0) {
+		if (finiteNumber(node, key).signum() < 0) {
+			throw invalidAiResponse();
+		}
+		return value.decimalValue();
+	}
+
+	private static BigDecimal finiteNumber(JsonNode node, String key) {
+		JsonNode value = node.path(key);
+		if (!value.isNumber() || !Double.isFinite(value.doubleValue())) {
 			throw invalidAiResponse();
 		}
 		return value.decimalValue();
@@ -285,6 +349,6 @@ class RecommendationWorker {
 		return new BusinessException(ErrorCode.INVALID_AI_RESPONSE);
 	}
 
-	private record Candidate(String id, String name, String hubType, BigDecimal lat, BigDecimal lng) {
+	private record Candidate(String id, String name, String hubType, BigDecimal lat, BigDecimal lng, List<String> transitLines) {
 	}
 }

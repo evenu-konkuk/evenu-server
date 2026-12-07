@@ -73,6 +73,7 @@ class CalculationApiTests {
 	private static volatile CountDownLatch waiting;
 	private static volatile CountDownLatch release;
 	private static volatile JsonNode recommendRequest;
+	private static volatile JsonNode candidatesRequest;
 
 	@Autowired MockMvc mvc;
 	@Autowired JdbcTemplate jdbc;
@@ -103,6 +104,7 @@ class CalculationApiTests {
 		waiting = new CountDownLatch(1);
 		release = new CountDownLatch(1);
 		recommendRequest = null;
+		candidatesRequest = null;
 	}
 
 	@AfterAll
@@ -146,19 +148,41 @@ class CalculationApiTests {
 	void runsAsyncAndPublishesLatestResultOnlyToParticipants() throws Exception {
 		var r = room(2);
 		mvc.perform(get(RESULTS, r.id()).session(r.host())).andExpect(status().isNotFound());
+		mvc.perform(patch("/api/v1/meetings/{id}", r.id()).session(r.host()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"purposes\":[\"MEAL\",\"CAFE\",\"DRINK\",\"STUDY\",\"ACTIVITY\"]}"))
+				.andExpect(status().isNoContent());
+		mode = "top_three";
 		String first = start(r);
 		await(r, first, "COMPLETED");
 		mvc.perform(get(RESULTS, r.id()).session(r.member())).andExpect(status().isOk())
 				.andExpect(jsonPath("$.calculation_id").value(first))
 				.andExpect(jsonPath("$.algorithm_version").value("v1"))
+				.andExpect(jsonPath("$.recommendations.length()").value(3))
+				.andExpect(jsonPath("$.recommendations[0].lat").value(37.5))
+				.andExpect(jsonPath("$.recommendations[0].lng").value(127.1))
+				.andExpect(jsonPath("$.recommendations[0].transit_lines[0]").value("2호선"))
+				.andExpect(jsonPath("$.recommendations[0].metrics.avg_total_time_min").value(16.6))
+				.andExpect(jsonPath("$.recommendations[0]._cost").doesNotExist())
 				.andExpect(jsonPath("$.recommendations[0].participant_times.length()").value(2))
 				.andExpect(jsonPath("$.recommendations[0].participant_times[0].label").value("A"));
-		assertThat(recommendRequest.path("purposes").get(0).stringValue()).isEqualTo("식사");
+		assertThat(candidatesRequest.path("calculation_id").stringValue()).isEqualTo(first);
+		assertThat(recommendRequest.path("calculation_id").stringValue()).isEqualTo(first);
+		assertThat(candidatesRequest.path("meeting_id").stringValue()).isEqualTo(Long.toString(r.id()));
+		assertThat(recommendRequest.path("meeting_id").stringValue()).isEqualTo(Long.toString(r.id()));
+		assertThat(candidatesRequest.path("max_candidates").intValue()).isEqualTo(8);
+		assertThat(candidatesRequest.path("users").size()).isEqualTo(2);
+		var route = recommendRequest.path("candidates").get(0).path("user_results").get(0);
+		assertThat(route.path("user_id").stringValue()).isEqualTo(candidatesRequest.path("users").get(0).path("user_id").stringValue());
+		assertThat(route.path("distance").intValue()).isEqualTo(3000);
+		assertThat(route.path("total_time").intValue()).isEqualTo(1000);
+		var purposes = new ArrayList<String>();
+		recommendRequest.path("purposes").forEach(purpose -> purposes.add(purpose.stringValue()));
+		assertThat(purposes).containsExactlyInAnyOrder("식사", "카페", "술자리", "스터디", "놀거리");
 		assertThat(recommendRequest.path("candidates").get(0).path("user_results").get(0).path("waiting_time").intValue())
 				.isEqualTo(120);
 
 		mvc.perform(patch("/api/v1/meetings/{id}", r.id()).session(r.host()).contentType(MediaType.APPLICATION_JSON)
-				.content("{\"purposes\":[\"CAFE\"]}")).andExpect(status().isNoContent());
+				.content("{\"purposes\":[\"ANY\"]}")).andExpect(status().isNoContent());
 		mvc.perform(get(RESULTS, r.id()).session(r.host())).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.error_code").value("RECOMMENDATIONS_STALE"));
 		mvc.perform(get(RESULTS + "/hub1/routes", r.id()).session(r.host())).andExpect(status().isConflict())
@@ -175,6 +199,7 @@ class CalculationApiTests {
 			release.countDown();
 		}
 		await(r, second, "COMPLETED");
+		assertThat(recommendRequest.path("purposes").get(0).stringValue()).isEqualTo("상관없음");
 		assertThat(second).isNotEqualTo(first);
 		mvc.perform(get(RESULTS, r.id()).session(r.host())).andExpect(jsonPath("$.calculation_id").value(second));
 		var other = room(2);
@@ -186,6 +211,16 @@ class CalculationApiTests {
 	@ParameterizedTest
 	@CsvSource({
 		"ai_error, AI_SERVER_ERROR",
+		"ai_422, AI_SERVER_ERROR",
+		"rank_500, AI_SERVER_ERROR",
+		"rank_timeout, AI_SERVER_TIMEOUT",
+		"wrong_candidate_calculation, INVALID_AI_RESPONSE",
+		"wrong_calculation, INVALID_AI_RESPONSE",
+		"wrong_meeting, INVALID_AI_RESPONSE",
+		"unknown_candidate, INVALID_AI_RESPONSE",
+		"unknown_user, INVALID_AI_RESPONSE",
+		"missing_scores, INVALID_AI_RESPONSE",
+		"empty_recommendation, NO_AVAILABLE_CANDIDATE",
 		"ai_timeout, AI_SERVER_TIMEOUT",
 		"empty, NO_CANDIDATES",
 		"invalid, INVALID_AI_RESPONSE",
@@ -444,20 +479,26 @@ class CalculationApiTests {
 			});
 			server.createContext("/ai/v1/candidates", exchange -> {
 				JsonNode body = read(exchange);
+				candidatesRequest = body;
 				if ("ai_timeout".equals(mode)) {
 					sleep();
 				}
-				if ("ai_error".equals(mode)) {
-					reply(exchange, 503, Map.of("detail", "sensitive"));
+				if ("ai_error".equals(mode) || "ai_422".equals(mode)) {
+					reply(exchange, "ai_422".equals(mode) ? 422 : 500, Map.of("detail", "sensitive"));
 					return;
 				}
 				var candidates = switch (mode) {
 					case "empty" -> java.util.List.of();
 					case "invalid" -> java.util.List.of(Map.of("candidate_id", "incomplete"));
-					default -> java.util.List.of(Map.of("candidate_id", "hub1", "place_name", "역",
-							"hub_type", "대학가형", "lat", 37.5, "lng", 127.1));
+					case "top_three" -> java.util.List.of(candidate("hub1"), candidate("hub2"), candidate("hub3"));
+					default -> java.util.List.of(candidate("hub1"));
 				};
-				reply(exchange, 200, Map.of("meeting_id", body.path("meeting_id").stringValue(), "candidates", candidates));
+				var response = new java.util.HashMap<String, Object>(Map.of(
+						"meeting_id", body.path("meeting_id").stringValue(), "candidates", candidates));
+				if ("wrong_candidate_calculation".equals(mode)) {
+					response.put("calculation_id", "other-calc");
+				}
+				reply(exchange, 200, response);
 			});
 			server.createContext("/details", exchange -> {
 				JsonNode body = read(exchange);
@@ -513,22 +554,52 @@ class CalculationApiTests {
 			server.createContext("/ai/v1/recommend", exchange -> {
 				JsonNode body = read(exchange);
 				recommendRequest = body;
-				var times = new ArrayList<Map<String, Object>>();
-				for (JsonNode route : body.path("candidates").get(0).path("user_results")) {
-					times.add(Map.of("user_id", route.path("user_id").stringValue(), "total_time_min", 16.6,
-							"perceived_time_min", 20));
+				if ("rank_timeout".equals(mode)) {
+					sleep();
 				}
-				reply(exchange, 200, Map.of("meeting_id", body.path("meeting_id").stringValue(),
+				if ("rank_500".equals(mode)) {
+					reply(exchange, 500, Map.of("detail", "sensitive"));
+					return;
+				}
+				var recommendations = new ArrayList<Map<String, Object>>();
+				if (!"empty_recommendation".equals(mode)) {
+					for (JsonNode input : body.path("candidates")) {
+						var times = new ArrayList<Map<String, Object>>();
+						for (JsonNode route : input.path("user_results")) {
+							String user = "unknown_user".equals(mode) && times.isEmpty()
+									? "other-user" : route.path("user_id").stringValue();
+							times.add(Map.of("user_id", user, "total_time_min", 16.6, "perceived_time_min", 20));
+						}
+						var row = new java.util.HashMap<String, Object>();
+						row.put("rank", recommendations.size() + 1);
+						row.put("candidate_id", "unknown_candidate".equals(mode) ? "other-hub" : input.path("candidate_id").stringValue());
+						row.put("place_name", "역");
+						row.put("hub_type", "대학가형");
+						row.put("label_type", "fairest");
+						row.put("label", "공평");
+						row.put("metrics", Map.of("avg_total_time_min", 16.6, "max_gap_min", 0, "avg_transfer_count", 1));
+						row.put("user_breakdown", times);
+						row.put("reason", null);
+						if (!"missing_scores".equals(mode)) {
+							row.put("scores", Map.of("cost", 12, "fairness_score", 95));
+						}
+						recommendations.add(row);
+					}
+				}
+				reply(exchange, 200, Map.of("meeting_id", "wrong_meeting".equals(mode) ? "0" : body.path("meeting_id").stringValue(),
+						"calculation_id", "wrong_calculation".equals(mode) ? "other-calc" : body.path("calculation_id").stringValue(),
 						"algorithm_version", "v1", "weights_version", "w1",
-						"top_recommendations", java.util.List.of(Map.of(
-								"rank", 1, "candidate_id", "hub1", "label_type", "fairest", "label", "공평",
-								"metrics", Map.of("avg_total_time_min", 16.6, "max_gap_min", 0, "avg_transfer_count", 1),
-								"user_breakdown", times, "reason", "이동 부담이 비슷합니다.", "reason_source", "template", "scores", Map.of("cost", 12)))));
+						"excluded", java.util.List.of(), "top_recommendations", recommendations));
 			});
 			return server;
 		} catch (IOException exception) {
 			throw new IllegalStateException(exception);
 		}
+	}
+
+	private static Map<String, Object> candidate(String id) {
+		return Map.of("candidate_id", id, "place_name", "역", "hub_type", "대학가형",
+				"lat", 37.5, "lng", 127.1, "transit_lines", java.util.List.of("2호선"));
 	}
 
 	private static JsonNode read(HttpExchange exchange) throws IOException {
