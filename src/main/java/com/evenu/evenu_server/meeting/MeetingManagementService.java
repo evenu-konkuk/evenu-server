@@ -5,7 +5,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Objects;
 import java.util.Set;
 
 import com.evenu.evenu_server.global.exception.BusinessException;
@@ -84,14 +83,14 @@ class MeetingManagementService {
 			throw new BusinessException(ErrorCode.INVALID_MEETING_STATE, "현재 상태에서는 참여자를 내보낼 수 없습니다.");
 		}
 		var participant = jdbc.query("""
-				SELECT user_id, origin_status FROM meeting_participants WHERE meeting_id = ? AND id = ?
+				SELECT label, origin_status FROM meeting_participants WHERE meeting_id = ? AND id = ?
 				""", rows -> {
 			if (!rows.next()) {
 				throw new BusinessException(ErrorCode.PARTICIPANT_NOT_FOUND);
 			}
-			return new RemovalTarget(rows.getObject("user_id", Long.class), "COMPLETED".equals(rows.getString("origin_status")));
+			return new RemovalTarget("A".equals(rows.getString("label")), "COMPLETED".equals(rows.getString("origin_status")));
 		}, meetingId, participantId);
-		if (Objects.equals(participant.userId(), room.hostUserId())) {
+		if (participant.host()) {
 			throw new BusinessException(ErrorCode.CANNOT_REMOVE_HOST);
 		}
 		jdbc.update("DELETE FROM meeting_participants WHERE meeting_id = ? AND id = ?", meetingId, participantId);
@@ -142,6 +141,6 @@ class MeetingManagementService {
 		return input.stringValue();
 	}
 
-	private record RemovalTarget(Long userId, boolean originCompleted) {
+	private record RemovalTarget(boolean host, boolean originCompleted) {
 	}
 }

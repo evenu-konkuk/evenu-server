@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.evenu.evenu_server.auth.MemberSessionsRevoked;
 import com.evenu.evenu_server.global.exception.BusinessException;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
@@ -67,6 +68,15 @@ class MeetingEvents {
 				send(change.room(), subscription, SseEmitter.event().name(change.name()).data(payload, MediaType.APPLICATION_JSON));
 			}
 		}
+	}
+
+	@TransactionalEventListener
+	void disconnectMember(MemberSessionsRevoked revoked) {
+		rooms.forEach((room, set) -> set.forEach(subscription -> {
+			if (java.util.Objects.equals(subscription.user(), revoked.memberId())) {
+				close(room, subscription);
+			}
+		}));
 	}
 
 	@Scheduled(fixedDelayString = "${evenu.events.heartbeat-ms:15000}")

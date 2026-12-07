@@ -36,6 +36,13 @@ public class User {
 	@Column(nullable = false)
 	private boolean locationAgreed;
 
+	@Column(nullable = false)
+	private long sessionVersion;
+
+	public long getSessionVersion() {
+		return sessionVersion;
+	}
+
 	protected User() {
 	}
 
@@ -65,7 +72,4 @@ public class User {
 		return passwordHash;
 	}
 
-	public void changePasswordHash(String passwordHash) {
-		this.passwordHash = passwordHash;
-	}
 }

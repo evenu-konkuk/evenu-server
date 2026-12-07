@@ -38,7 +38,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.oauth2.core.AuthorizationGrantType.AUTHORIZATION_CODE;
 import static org.springframework.security.oauth2.core.ClientAuthenticationMethod.CLIENT_SECRET_POST;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -148,6 +150,17 @@ class KakaoLoginTests {
 					.andExpect(jsonPath("$.user.nickname").value("Saved name"))
 					.andExpect(jsonPath("$.user.email").value("mapped@example.test"))
 					.andExpect(jsonPath("$.user.login_type").value("KAKAO"));
+
+			mvc.perform(get("/api/v1/members/me").session(session)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.member_id").value(userId))
+					.andExpect(jsonPath("$.login_type").value("KAKAO"));
+			mvc.perform(patch("/api/v1/members/me/password").session(session)
+					.contentType("application/json").content("{}"))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.error_code").value("PASSWORD_CHANGE_UNAVAILABLE"));
+			mvc.perform(delete("/api/v1/members/me").session(session))
+					.andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.error_code").value("ACCOUNT_REAUTHENTICATION_REQUIRED"));
 
 			mvc.perform(post(LOGOUT).session(session)).andExpect(status().isNoContent());
 			assertThat(session.isInvalid()).isTrue();

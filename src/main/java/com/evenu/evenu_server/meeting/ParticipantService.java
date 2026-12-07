@@ -4,7 +4,6 @@ import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.IntStream;
 
 import com.evenu.evenu_server.global.exception.BusinessException;
@@ -187,10 +186,10 @@ class ParticipantService {
 
 	private ParticipantSummary summarize(Room room) {
 		var participants = jdbc.query("""
-				SELECT id, user_id, label, nickname, origin_status
+				SELECT id, label, nickname, origin_status
 				FROM meeting_participants WHERE meeting_id = ? ORDER BY label
 				""", (row, index) -> new ParticipantView(row.getLong("id"), row.getString("label"),
-				row.getString("nickname"), Objects.equals(row.getObject("user_id", Long.class), room.hostUserId()),
+				row.getString("nickname"), "A".equals(row.getString("label")),
 				row.getString("origin_status")), room.id());
 		int completed = (int) participants.stream().filter(view -> "COMPLETED".equals(view.originStatus())).count();
 		return new ParticipantSummary(room.capacity(), participants.size(), completed, participants);
