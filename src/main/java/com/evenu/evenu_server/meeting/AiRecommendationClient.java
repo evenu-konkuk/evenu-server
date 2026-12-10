@@ -29,15 +29,15 @@ class AiRecommendationClient {
 	}
 
 	JsonNode candidates(Map<String, Object> body) {
-		return post("/ai/v1/candidates", body);
+		return post("/ai/v1/candidates", body, false);
 	}
 
-	JsonNode recommend(Map<String, Object> body) {
-		return post("/ai/v1/recommend", body);
+	JsonNode recommend(Map<String, Object> body, RouteTimeBasis basis) {
+		return post("/ai/v1/recommend", body, basis == RouteTimeBasis.UNSCHEDULED);
 	}
 
 	Health health() {
-		var response = read(http.client().get().uri(uri("/ai/v1/health")));
+		var response = read(http.client().get().uri(uri("/ai/v1/health")), false);
 		var count = response.path("hub_count");
 		if (!"ok".equals(response.path("status").asString("")) || !count.isIntegralNumber()
 				|| !count.canConvertToInt() || count.intValue() < 0) {
@@ -46,18 +46,20 @@ class AiRecommendationClient {
 		return new Health(version(response, "algorithm_version"), version(response, "weights_version"), count.intValue());
 	}
 
-	private JsonNode post(String path, Map<String, Object> body) {
-		return read(http.client().post().uri(uri(path)).contentType(MediaType.APPLICATION_JSON).body(body));
+	private JsonNode post(String path, Map<String, Object> body, boolean unscheduled) {
+		return read(http.client().post().uri(uri(path)).contentType(MediaType.APPLICATION_JSON).body(body), unscheduled);
 	}
 
-	private JsonNode read(RestClient.RequestHeadersSpec<?> request) {
+	private JsonNode read(RestClient.RequestHeadersSpec<?> request, boolean unscheduled) {
 		if (apiKey.isBlank()) {
 			throw new BusinessException(ErrorCode.AI_AUTHENTICATION_FAILED);
 		}
 		request.header("X-API-KEY", apiKey);
 		return http.read(request.retrieve().onStatus(
 				status -> status.equals(HttpStatus.UNAUTHORIZED) || status.equals(HttpStatus.FORBIDDEN),
-				(sent, response) -> { throw new BusinessException(ErrorCode.AI_AUTHENTICATION_FAILED); }),
+				(sent, response) -> { throw new BusinessException(ErrorCode.AI_AUTHENTICATION_FAILED); })
+				.onStatus(status -> unscheduled && status.value() == 422,
+						(sent, response) -> { throw new BusinessException(ErrorCode.AI_UNSCHEDULED_REQUEST_REJECTED); }),
 				ErrorCode.AI_SERVER_ERROR, ErrorCode.AI_SERVER_TIMEOUT, ErrorCode.INVALID_AI_RESPONSE,
 				ErrorCode.AI_CONNECTION_FAILED);
 	}

@@ -30,6 +30,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.NullNode;
 
 @Component
 @EnableScheduling
@@ -91,11 +92,11 @@ class RecommendationWorker {
 	}
 
 	private JsonNode calculate(Work work) {
-		if (routeUrl.isBlank()) {
-			throw new BusinessException(kakaoTransit.configured() ? ErrorCode.ROUTE_SCORING_UNSUPPORTED
-					: ErrorCode.ROUTE_PROVIDER_UNAVAILABLE);
-		}
 		Snapshot snapshot = json.readValue(work.snapshot(), Snapshot.class);
+		boolean unscheduled = snapshot.timeBasis() == RouteTimeBasis.UNSCHEDULED;
+		if (unscheduled ? !kakaoTransit.configured() : routeUrl.isBlank()) {
+			throw new BusinessException(ErrorCode.ROUTE_PROVIDER_UNAVAILABLE);
+		}
 		String meeting = Long.toString(snapshot.meetingId());
 		if (!calculations.stage(work.ticket(), "SELECTING_CANDIDATES")) {
 			return null;
@@ -129,7 +130,8 @@ class RecommendationWorker {
 		for (Candidate candidate : candidates.values()) {
 			var routes = new ArrayList<Map<String, Object>>();
 			for (UserOrigin origin : snapshot.origins()) {
-				var route = route(snapshot.meetingAt(), origin, candidate);
+				var route = unscheduled ? unscheduledRoute(origin, candidate)
+						: route(snapshot.meetingAt(), origin, candidate);
 				if (route == null) {
 					break;
 				}
@@ -149,8 +151,18 @@ class RecommendationWorker {
 		JsonNode ranking = ai.recommend(Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
 				"candidates", routeInputs,
 				"purposes", snapshot.purposes().stream().map(AI_PURPOSE::get).toList(),
-				"options", Map.of("top_k", TOP_K, "include_reason", true)));
+				"options", Map.of("top_k", TOP_K, "include_reason", true)), snapshot.timeBasis());
 		return result(work, snapshot, meeting, eligible, ranking);
+	}
+
+	private Map<String, Object> unscheduledRoute(UserOrigin origin, Candidate candidate) {
+		var summary = kakaoTransit.route(origin.lat(), origin.lng(), candidate.lat(), candidate.lng()).summary();
+		if (summary == null) {
+			return null;
+		}
+		return Map.of("user_id", origin.externalId(), "status", "ok",
+				"distance", summary.distance(), "total_time", summary.total(), "transfer_count", summary.transfers(),
+				"walking_time", summary.walking(), "moving_time", summary.riding(), "waiting_time", NullNode.getInstance());
 	}
 
 	// The adapter contract must supply scheduled arrival and every scoring input explicitly.
@@ -232,7 +244,7 @@ class RecommendationWorker {
 			}
 			text(row, "reason");
 		}
-		JsonNode result = json.valueToTree(new RecommendationResult(snapshot.meetingId(), work.calculationId(), "RESULT",
+		JsonNode result = json.valueToTree(new RecommendationResult(snapshot.meetingId(), work.calculationId(), "RESULT", snapshot.timeBasis(),
 				text(response, "algorithm_version"), text(response, "weights_version"), recommendations));
 		for (int i = 0; i < recommendations.size(); i++) {
 			((tools.jackson.databind.node.ObjectNode) result.path("recommendations").get(i)).put("_cost", costs.get(i));

@@ -7,6 +7,7 @@ import com.evenu.evenu_server.external.ExternalHttp;
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
@@ -34,7 +35,7 @@ class KakaoTransitClient {
 		return !key.isBlank();
 	}
 
-	ObjectNode route(BigDecimal fromLat, BigDecimal fromLng, BigDecimal toLat, BigDecimal toLng) {
+	TransitRoute route(BigDecimal fromLat, BigDecimal fromLng, BigDecimal toLat, BigDecimal toLng) {
 		if (!configured()) {
 			throw new BusinessException(ErrorCode.ROUTE_DETAIL_UNAVAILABLE, "카카오맵 대중교통 REST 키가 설정되지 않았습니다.");
 		}
@@ -42,16 +43,21 @@ class KakaoTransitClient {
 				.queryParam("start_x", fromLng.toPlainString()).queryParam("start_y", fromLat.toPlainString())
 				.queryParam("end_x", toLng.toPlainString()).queryParam("end_y", toLat.toPlainString())
 				.build().toUri();
-		var raw = http.read(http.client().get().uri(uri).header("Authorization", "KakaoAK " + key),
-				ErrorCode.KAKAO_TRANSIT_API_ERROR, ErrorCode.ROUTE_API_TIMEOUT);
+		var request = http.client().get().uri(uri).header("Authorization", "KakaoAK " + key).retrieve()
+				.onStatus(status -> status.value() == 401 || status.value() == 403,
+						(sent, response) -> { throw new BusinessException(ErrorCode.KAKAO_TRANSIT_AUTHENTICATION_FAILED); })
+				.onStatus(HttpStatus.TOO_MANY_REQUESTS::equals,
+						(sent, response) -> { throw new BusinessException(ErrorCode.KAKAO_TRANSIT_QUOTA_EXCEEDED); });
+		var raw = http.read(request, ErrorCode.KAKAO_TRANSIT_API_ERROR, ErrorCode.ROUTE_API_TIMEOUT,
+				ErrorCode.KAKAO_TRANSIT_API_ERROR, ErrorCode.KAKAO_TRANSIT_API_ERROR);
 		return project(raw);
 	}
 
-	private ObjectNode project(JsonNode raw) {
+	private TransitRoute project(JsonNode raw) {
 		String status = raw.path("status").asString("");
 		var route = json.createObjectNode();
 		if (List.of("NO_RESULTS", "STARTNODES_NULL", "ENDNODES_NULL", "EQUAL_POINTS").contains(status)) {
-			return route.put("status", "no_route");
+			return new TransitRoute(null, route.put("status", "no_route"));
 		}
 		var options = raw.path("routes");
 		if (!"OK".equals(status) || !options.isArray() || options.isEmpty()) {
@@ -65,9 +71,10 @@ class KakaoTransitClient {
 		}
 
 		route.put("status", "ok");
-		route.put("distance_m", nonnegative(summary, "totalDistance"));
-		route.put("total_time_min", minutes(nonnegative(summary, "totalTime")));
-		route.put("transfer_count", nonnegative(summary, "transfers"));
+		int distance = nonnegative(summary, "totalDistance");
+		int total = nonnegative(summary, "totalTime");
+		int transfers = nonnegative(summary, "transfers");
+		route.put("distance_m", distance).put("total_time_min", minutes(total)).put("transfer_count", transfers);
 		var fare = summary.path("fare").path("value");
 		if (fare.isIntegralNumber() && fare.canConvertToInt() && fare.intValue() >= 0) {
 			route.put("fare", fare.intValue());
@@ -93,7 +100,8 @@ class KakaoTransitClient {
 			copyText(segment, "from", stops.path(0).path("name"));
 			copyText(segment, "to", stops.path(stops.size() - 1).path("name"));
 		}
-		return route.put("walking_time_min", minutes(walking)).put("moving_time_min", minutes(riding));
+		route.put("walking_time_min", minutes(walking)).put("moving_time_min", minutes(riding));
+		return new TransitRoute(new Summary(distance, total, transfers, walking, riding), route);
 	}
 
 	private static void copyText(ObjectNode node, String name, JsonNode value) {
@@ -116,5 +124,10 @@ class KakaoTransitClient {
 
 	private static BusinessException invalid() {
 		return new BusinessException(ErrorCode.KAKAO_TRANSIT_API_ERROR);
+	}
+	record TransitRoute(Summary summary, ObjectNode detail) {
+	}
+
+	record Summary(int distance, int total, int transfers, long walking, long riding) {
 	}
 }
