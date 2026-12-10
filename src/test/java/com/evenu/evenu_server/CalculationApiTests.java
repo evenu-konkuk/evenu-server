@@ -93,6 +93,7 @@ class CalculationApiTests {
 		registry.add("EVENU_AI_BASE_URL", () -> root);
 		registry.add("EVENU_ARRIVAL_ROUTE_URL", () -> root + "/routes");
 		registry.add("EVENU_ARRIVAL_ROUTE_DETAIL_URL", () -> root + "/details");
+		registry.add("evenu.kakao-map.transit-url", () -> root + "/v2/routing/publictraffic");
 		registry.add("evenu.kakao-map.category-url", () -> root + "/nearby");
 		registry.add("evenu.kakao-map.keyword-url", () -> root + "/places");
 		registry.add("KAKAO_MAP_REST_API_KEY", () -> "stub-map-key");
@@ -277,6 +278,31 @@ class CalculationApiTests {
 				.andExpect(jsonPath("$.routes[0].fare").value(1400))
 				.andExpect(jsonPath("$.routes[0].segments[0].duration_min").value(2))
 				.andExpect(jsonPath("$.routes[0].segments[0].raw_geometry").doesNotExist());
+		mvc.perform(get(detail + "/routes").session(other.host()).param("time_basis", "UNSCHEDULED"))
+				.andExpect(status().isForbidden());
+		mvc.perform(get(detail + "/routes").session(room.member()).param("time_basis", "UNSCHEDULED"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.time_basis").value("UNSCHEDULED"))
+				.andExpect(jsonPath("$.routes.length()").value(2))
+				.andExpect(jsonPath("$.routes[0].total_time_min").value(35))
+				.andExpect(jsonPath("$.routes[0].walking_time_min").value(4))
+				.andExpect(jsonPath("$.routes[0].moving_time_min").value(22))
+				.andExpect(jsonPath("$.routes[0].distance_m").value(5013))
+				.andExpect(jsonPath("$.routes[0].transfer_count").value(1))
+				.andExpect(jsonPath("$.routes[0].fare").value(1350))
+				.andExpect(jsonPath("$.routes[0].segments[1].line").value("76"))
+				.andExpect(jsonPath("$.routes[0].segments[1].from").value("출발 정류장"))
+				.andExpect(jsonPath("$.routes[0].segments[1].to").value("도착 정류장"))
+				.andExpect(jsonPath("$.routes[0].arrive_at").doesNotExist())
+				.andExpect(jsonPath("$.routes[0].waiting_time_min").doesNotExist())
+				.andExpect(jsonPath("$.routes[0].recommended_departure_at").doesNotExist());
+		mode = "kakao_no_route";
+		mvc.perform(get(detail + "/routes").session(room.member()).param("time_basis", "UNSCHEDULED"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.routes[0].status").value("no_route"));
+		mode = "kakao_error";
+		mvc.perform(get(detail + "/routes").session(room.member()).param("time_basis", "UNSCHEDULED"))
+				.andExpect(status().isBadGateway()).andExpect(jsonPath("$.error_code").value("KAKAO_TRANSIT_API_ERROR"));
+		mode = "normal";
 		String invite = jdbc.queryForObject("SELECT invite_code FROM meetings WHERE id=?", String.class, room.id());
 		var guest = mvc.perform(get("/api/v1/invitations/{code}", invite)).andExpect(status().isOk())
 				.andReturn().getResponse().getCookie("__Host-EVENU_GUEST");
@@ -499,6 +525,30 @@ class CalculationApiTests {
 					response.put("calculation_id", "other-calc");
 				}
 				reply(exchange, 200, response);
+			});
+			server.createContext("/v2/routing/publictraffic", exchange -> {
+				String query = exchange.getRequestURI().getRawQuery();
+				if ("kakao_error".equals(mode) || !"GET".equals(exchange.getRequestMethod())
+						|| !"KakaoAK stub-map-key".equals(exchange.getRequestHeaders().getFirst("Authorization"))
+						|| query == null || !query.matches("start_x=127[.][0-9]+&start_y=37[.][0-9]+&end_x=127[.]1&end_y=37[.]5")) {
+					reply(exchange, 500, Map.of("detail", "sensitive"));
+					return;
+				}
+				if ("kakao_no_route".equals(mode)) {
+					reply(exchange, 200, Map.of("status", "NO_RESULTS"));
+					return;
+				}
+				reply(exchange, 200, STUB_JSON.readTree("""
+						{"status":"OK","routes":[{
+						  "properties":{"type":"BUS_AND_SUBWAY","totalDistance":5013,"totalTime":2100,"transfers":1,"fare":{"value":1350}},
+						  "steps":[
+						    {"properties":{"type":"WALKING","time":240,"distance":300}},
+						    {"properties":{"type":"BUS","time":600,"distance":1713,"vehicles":[{"name":"76"}],
+						      "stops":[{"name":"출발 정류장"},{"name":"도착 정류장"}]}},
+						    {"properties":{"type":"SUBWAY","time":720,"distance":3000}}
+						  ]
+						}]}
+						"""));
 			});
 			server.createContext("/details", exchange -> {
 				JsonNode body = read(exchange);

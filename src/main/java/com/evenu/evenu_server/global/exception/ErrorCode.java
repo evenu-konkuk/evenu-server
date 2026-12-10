@@ -34,6 +34,8 @@ public enum ErrorCode {
 	AI_SERVER_ERROR(HttpStatus.BAD_GATEWAY, "AI 서버를 호출할 수 없습니다."),
 	AI_SERVER_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답 시간이 초과되었습니다."),
 	INVALID_AI_RESPONSE(HttpStatus.BAD_GATEWAY, "AI 서버의 응답이 올바르지 않습니다."),
+	KAKAO_TRANSIT_API_ERROR(HttpStatus.BAD_GATEWAY, "카카오맵 대중교통 경로 조회에 실패했습니다."),
+	ROUTE_SCORING_UNSUPPORTED(HttpStatus.SERVICE_UNAVAILABLE, "카카오맵 대중교통 경로는 도착 시각과 대기시간을 제공하지 않아 추천을 계산할 수 없습니다."),
 	ROUTE_API_ERROR(HttpStatus.BAD_GATEWAY, "도착 시각 기준 경로 조회에 실패했습니다."),
 	ROUTE_API_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "경로 조회 응답 시간이 초과되었습니다."),
 	ROUTE_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "도착 시각 기준 경로 제공자가 설정되지 않았습니다."),
