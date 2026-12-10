@@ -58,6 +58,7 @@ class ConfirmationService {
 		training.put("recorded_at", Instant.now().toString());
 		training.set("algorithm_version", result.path("algorithm_version"));
 		training.set("weights_version", result.path("weights_version"));
+		training.set("time_basis", result.path("time_basis"));
 		var trainingCandidates = training.putArray("candidates");
 		var publicCandidates = json.createArrayNode();
 		for (JsonNode row : result.path("recommendations")) {
@@ -102,7 +103,7 @@ class ConfirmationService {
 			throw new BusinessException(ErrorCode.SHARE_NOT_FOUND);
 		}
 		return jdbc.query("""
-				SELECT m.name, m.meeting_at, m.status, m.confirmed_place_name, c.public_candidates
+				SELECT m.name, m.meeting_at, m.status, m.confirmed_place_name, c.public_candidates, c.training_data
 				FROM meeting_confirmations c JOIN meetings m ON m.id=c.meeting_id
 				WHERE c.share_code=? AND c.valid=TRUE AND m.status IN ('CONFIRMED', 'PAST', 'EXPIRED')
 				""", rows -> {
@@ -114,6 +115,7 @@ class ConfirmationService {
 				throw new BusinessException(ErrorCode.MEETING_EXPIRED);
 			}
 			return new PublicResult(rows.getString("name"), lifecycle.displayTime(at), "CONFIRMED",
+					RouteTimeBasis.valueOf(json.readTree(rows.getString("training_data")).path("time_basis").asString("ARRIVE_BY")),
 					new Place(rows.getString("confirmed_place_name")), json.readTree(rows.getString("public_candidates")));
 		}, code);
 	}
@@ -133,5 +135,5 @@ class ConfirmationService {
 			@JsonProperty("share_url") String shareUrl) {}
 	record Cancelled(@JsonProperty("meeting_id") long meetingId, String status) {}
 	record PublicResult(@JsonProperty("meeting_name") String meetingName, @JsonProperty("meeting_at") OffsetDateTime meetingAt,
-			String status, @JsonProperty("confirmed_candidate") Place confirmedCandidate, JsonNode recommendations) {}
+			String status, @JsonProperty("time_basis") RouteTimeBasis timeBasis, @JsonProperty("confirmed_candidate") Place confirmedCandidate, JsonNode recommendations) {}
 }

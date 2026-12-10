@@ -244,6 +244,83 @@ class CalculationApiTests {
 	}
 
 	@Test
+	void scoresUnscheduledRoutesAndUsesTheStoredBasisForDetails() throws Exception {
+		mode = "unscheduled_top_three";
+		var fixture = room(2);
+		String id = startUnscheduled(fixture);
+		await(fixture, id, "COMPLETED");
+		assertThat(recommendRequest.path("candidates").size()).isEqualTo(3);
+		for (var candidate : recommendRequest.path("candidates")) {
+			assertThat(candidate.path("user_results").size()).isEqualTo(2);
+			for (var route : candidate.path("user_results")) {
+				assertThat(route.path("waiting_time").isNull()).isTrue();
+				assertThat(route.has("arrive_at")).isFalse();
+				assertThat(route.path("total_time").intValue()).isEqualTo(2100);
+				assertThat(route.path("distance").intValue()).isEqualTo(5013);
+				assertThat(route.path("walking_time").intValue()).isEqualTo(241);
+				assertThat(route.path("moving_time").intValue()).isEqualTo(1321);
+				assertThat(route.path("transfer_count").intValue()).isEqualTo(1);
+			}
+		}
+		mvc.perform(get(RESULTS, fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.time_basis").value("UNSCHEDULED"))
+				.andExpect(jsonPath("$.recommendations.length()").value(3));
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.time_basis").value("UNSCHEDULED"))
+				.andExpect(jsonPath("$.routes[0].walking_time_min").value(4.02))
+				.andExpect(jsonPath("$.routes[0].arrive_at").doesNotExist())
+				.andExpect(jsonPath("$.routes[0].waiting_time").doesNotExist())
+				.andExpect(jsonPath("$.routes[0].recommended_departure_at").doesNotExist());
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member()).param("time_basis", "ARRIVE_BY"))
+				.andExpect(status().is(422));
+		String confirmation = "/api/v1/meetings/" + fixture.id() + "/confirmation";
+		String shareCode = json.readTree(mvc.perform(post(confirmation).session(fixture.host())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"candidate_id\":\"hub1\"}"))
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("share_code").stringValue();
+		mvc.perform(get("/api/v1/public/results/{code}", shareCode)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.time_basis").value("UNSCHEDULED"));
+		mvc.perform(delete(confirmation).session(fixture.host())).andExpect(status().isOk());
+		mvc.perform(patch("/api/v1/meetings/{id}", fixture.id()).session(fixture.host()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"purposes\":[\"CAFE\"]}")).andExpect(status().isNoContent());
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.error_code").value("RECOMMENDATIONS_STALE"));
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+		"kakao_auth, KAKAO_TRANSIT_AUTHENTICATION_FAILED",
+		"kakao_quota, KAKAO_TRANSIT_QUOTA_EXCEEDED",
+		"kakao_invalid, KAKAO_TRANSIT_API_ERROR",
+		"kakao_no_route, NO_AVAILABLE_CANDIDATE",
+		"unscheduled_rejected, AI_UNSCHEDULED_REQUEST_REJECTED"
+	})
+	void unscheduledFailuresRestoreWaiting(String behavior, String error) throws Exception {
+		mode = behavior;
+		var fixture = room(2);
+		String id = startUnscheduled(fixture);
+		assertThat(await(fixture, id, "FAILED").path("error_code").stringValue()).isEqualTo(error);
+		assertThat(jdbc.queryForObject("SELECT status FROM meetings WHERE id=?", String.class, fixture.id())).isEqualTo("WAITING");
+		assertThat(jdbc.queryForObject("SELECT result FROM meeting_calculations WHERE calculation_id=?", String.class, id)).isNull();
+	}
+
+	// Queue a job with the other provider's snapshot in the same transaction as the API request.
+	// The worker cannot see the job before the fixture commits.
+	private String startUnscheduled(Fixture fixture) {
+		return new TransactionTemplate(transactions).execute(transaction -> {
+			try {
+				String id = start(fixture);
+				var snapshot = (tools.jackson.databind.node.ObjectNode) json.readTree(jdbc.queryForObject(
+						"SELECT snapshot FROM meeting_calculations WHERE calculation_id=?", String.class, id));
+				snapshot.put("timeBasis", "UNSCHEDULED");
+				jdbc.update("UPDATE meeting_calculations SET snapshot=? WHERE calculation_id=?", snapshot.toString(), id);
+				return id;
+			} catch (Exception exception) {
+				throw new AssertionError(exception);
+			}
+		});
+	}
+
+	@Test
 	void deadlineRecoveryRejectsALateCompletionAndAllowsRetry() throws Exception {
 		mode = "blocked";
 		var fixture = room(2);
@@ -269,12 +346,20 @@ class CalculationApiTests {
 		String calculation = start(room);
 		await(room, calculation, "COMPLETED");
 		String root = "/api/v1/meetings/" + room.id();
+		// Simulate a recommendation stored before time_basis was introduced.
+		var previousResult = (tools.jackson.databind.node.ObjectNode) json.readTree(jdbc.queryForObject(
+				"SELECT result FROM meeting_calculations WHERE meeting_id=?", String.class, room.id()));
+		previousResult.remove("time_basis");
+		jdbc.update("UPDATE meeting_calculations SET result=? WHERE meeting_id=?", previousResult.toString(), room.id());
+		mvc.perform(get(RESULTS, room.id()).session(room.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.time_basis").value("ARRIVE_BY"));
 		String detail = root + "/recommendations/hub1";
 		String confirmation = root + "/confirmation";
 		String selection = "{\"candidate_id\":\"hub1\"}";
 		mvc.perform(get(detail + "/routes").session(other.host())).andExpect(status().isForbidden());
 		mvc.perform(get(root + "/recommendations/another/routes").session(room.member())).andExpect(status().isNotFound());
 		mvc.perform(get(detail + "/routes").session(room.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.time_basis").value("ARRIVE_BY"))
 				.andExpect(jsonPath("$.routes.length()").value(2))
 				.andExpect(jsonPath("$.routes[0].fare").value(1400))
 				.andExpect(jsonPath("$.routes[0].segments[0].duration_min").value(2))
@@ -522,7 +607,7 @@ class CalculationApiTests {
 				var candidates = switch (mode) {
 					case "empty" -> java.util.List.of();
 					case "invalid" -> java.util.List.of(Map.of("candidate_id", "incomplete"));
-					case "top_three" -> java.util.List.of(candidate("hub1"), candidate("hub2"), candidate("hub3"));
+					case "top_three", "unscheduled_top_three" -> java.util.List.of(candidate("hub1"), candidate("hub2"), candidate("hub3"));
 					default -> java.util.List.of(candidate("hub1"));
 				};
 				var response = new java.util.HashMap<String, Object>(Map.of(
@@ -540,21 +625,31 @@ class CalculationApiTests {
 					reply(exchange, 500, Map.of("detail", "sensitive"));
 					return;
 				}
+				if ("kakao_auth".equals(mode) || "kakao_quota".equals(mode)) {
+					reply(exchange, "kakao_auth".equals(mode) ? 401 : 429, Map.of());
+					return;
+				}
+				if ("kakao_invalid".equals(mode)) {
+					reply(exchange, 200, Map.of("status", "OK", "routes", java.util.List.of(Map.of())));
+					return;
+				}
 				if ("kakao_no_route".equals(mode)) {
 					reply(exchange, 200, Map.of("status", "NO_RESULTS"));
 					return;
 				}
+				String walkingSeconds = mode.startsWith("unscheduled") ? "241" : "240";
+				String ridingSeconds = mode.startsWith("unscheduled") ? "601" : "600";
 				reply(exchange, 200, STUB_JSON.readTree("""
 						{"status":"OK","routes":[{
 						  "properties":{"type":"BUS_AND_SUBWAY","totalDistance":5013,"totalTime":2100,"transfers":1,"fare":{"value":1350}},
 						  "steps":[
-						    {"properties":{"type":"WALKING","time":240,"distance":300}},
-						    {"properties":{"type":"BUS","time":600,"distance":1713,"vehicles":[{"name":"76"}],
+						    {"properties":{"type":"WALKING","time":%s,"distance":300}},
+						    {"properties":{"type":"BUS","time":%s,"distance":1713,"vehicles":[{"name":"76"}],
 						      "stops":[{"name":"출발 정류장"},{"name":"도착 정류장"}]}},
 						    {"properties":{"type":"SUBWAY","time":720,"distance":3000}}
 						  ]
 						}]}
-						"""));
+						""".formatted(walkingSeconds, ridingSeconds)));
 			});
 			server.createContext("/details", exchange -> {
 				JsonNode body = read(exchange);
@@ -615,6 +710,10 @@ class CalculationApiTests {
 				}
 				JsonNode body = read(exchange);
 				recommendRequest = body;
+				if ("unscheduled_rejected".equals(mode)) {
+					reply(exchange, 422, Map.of());
+					return;
+				}
 				if ("rank_timeout".equals(mode)) {
 					sleep();
 				}

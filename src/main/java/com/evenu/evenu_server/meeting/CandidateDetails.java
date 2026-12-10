@@ -31,7 +31,6 @@ class CandidateDetails {
 	private final CalculationService calculations;
 	private final ExternalHttp http;
 	private final JsonMapper json;
-	enum TimeBasis { ARRIVE_BY, UNSCHEDULED }
 
 	private final KakaoTransitClient kakaoTransit;
 	private final String detailUrl;
@@ -58,7 +57,7 @@ class CandidateDetails {
 		this.mapKey = mapKey;
 	}
 
-	JsonNode routes(long id, String candidateId, Long user, String guest, TimeBasis timeBasis) {
+	JsonNode routes(long id, String candidateId, Long user, String guest, RouteTimeBasis requestedBasis) {
 		var plan = read.execute(transaction -> {
 			var candidate = load(id, candidateId, user, guest);
 			var inputs = candidate.candidate().path("participant_times");
@@ -76,17 +75,21 @@ class CandidateDetails {
 			}
 			return new Plan(candidate, origins);
 		});
-		if (timeBasis == TimeBasis.ARRIVE_BY && detailUrl.isBlank()) throw new BusinessException(ErrorCode.ROUTE_DETAIL_UNAVAILABLE);
+		var timeBasis = requestedBasis == null ? plan.candidate().timeBasis() : requestedBasis;
+		if (plan.candidate().timeBasis() == RouteTimeBasis.UNSCHEDULED && timeBasis == RouteTimeBasis.ARRIVE_BY) {
+			throw new BusinessException(ErrorCode.INVALID_REQUEST, "이 추천은 일반 경로 기준으로 계산되었습니다.");
+		}
+		if (timeBasis == RouteTimeBasis.ARRIVE_BY && detailUrl.isBlank()) throw new BusinessException(ErrorCode.ROUTE_DETAIL_UNAVAILABLE);
 		var out = json.createObjectNode();
 		out.put("candidate_id", candidateId);
 		out.set("place_name", plan.candidate().candidate().path("place_name"));
 		out.put("time_basis", timeBasis.name());
 		var routes = out.putArray("routes");
 		for (Origin origin : plan.origins()) {
-			if (timeBasis == TimeBasis.UNSCHEDULED) {
+			if (timeBasis == RouteTimeBasis.UNSCHEDULED) {
 				var destination = plan.candidate().candidate();
 				routes.add(kakaoTransit.route(origin.lat(), origin.lng(), destination.path("lat").decimalValue(),
-						destination.path("lng").decimalValue()).put("participant_id", origin.id()).put("label", origin.label()));
+						destination.path("lng").decimalValue()).detail().put("participant_id", origin.id()).put("label", origin.label()));
 			} else {
 				routes.add(route(plan.candidate(), origin));
 			}
@@ -169,7 +172,7 @@ class CandidateDetails {
 		var current = calculations.current(room);
 		var candidate = CalculationService.candidate(current, code);
 		return new Candidate(candidate, current.path("calculation_id").stringValue(), room.meetingAt(),
-				jdbc.queryForList("SELECT purpose FROM meeting_purposes WHERE meeting_id=?", String.class, id));
+				RouteTimeBasis.valueOf(current.path("time_basis").stringValue()), jdbc.queryForList("SELECT purpose FROM meeting_purposes WHERE meeting_id=?", String.class, id));
 	}
 
 	private void recheck(long id, String code, Long user, String guest, Candidate original) {
@@ -205,6 +208,6 @@ class CandidateDetails {
 	}
 
 	private record Origin(long id, String label, BigDecimal lat, BigDecimal lng) {}
-	private record Candidate(JsonNode candidate, String calculationId, Instant at, java.util.List<String> purposes) {}
+	private record Candidate(JsonNode candidate, String calculationId, Instant at, RouteTimeBasis timeBasis, java.util.List<String> purposes) {}
 	private record Plan(Candidate candidate, java.util.List<Origin> origins) {}
 }

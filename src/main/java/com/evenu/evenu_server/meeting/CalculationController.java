@@ -81,6 +81,8 @@ class CalculationController {
 
 	record RecommendationResult(@JsonProperty("meeting_id") long meetingId,
 			@JsonProperty("calculation_id") String calculationId, String status,
+			@JsonProperty("time_basis") @Schema(description = "UNSCHEDULED는 약속 도착 시각과 무관한 일반 경로의 예상 소요시간입니다.")
+			RouteTimeBasis timeBasis,
 			@JsonProperty("algorithm_version") String algorithmVersion,
 			@JsonProperty("weights_version") String weightsVersion, List<Recommendation> recommendations) {
 	}

@@ -69,9 +69,9 @@ class ResultController {
 
 	@GetMapping("/api/v1/meetings/{meetingId}/recommendations/{candidateId}/routes")
 	@Operation(summary="참여자별 경로 상세 조회", tags="Calculation",
-			description="기본값 ARRIVE_BY는 약속 도착 기준입니다. UNSCHEDULED는 카카오맵 일반 경로이며 약속 시각, 실제 대기시간, 권장 출발 시각을 제공하지 않습니다.")
+			description="응답의 time_basis가 경로 시간 기준입니다. 요청에서 생략하면 저장된 계산 기준을 사용합니다. UNSCHEDULED는 일반 경로 예상 소요시간이며 약속 도착 시각, 대기시간, 권장 출발 시각이 없습니다. UNSCHEDULED 결과에 ARRIVE_BY를 요청하면 422를 반환합니다.")
 	JsonNode routes(@PathVariable("meetingId") long room, @PathVariable("candidateId") String candidate,
-			@RequestParam(name="time_basis", defaultValue="ARRIVE_BY") CandidateDetails.TimeBasis timeBasis,
+			@RequestParam(name="time_basis", required=false) RouteTimeBasis timeBasis,
 			@Parameter(hidden=true) @AuthenticationPrincipal AuthenticatedUser user,
 			@Parameter(hidden=true) @CookieValue(name=GuestIdentity.COOKIE_NAME, required=false) String guest) {
 		return details.routes(room, candidate, id(user), GuestIdentity.hash(guest), timeBasis);

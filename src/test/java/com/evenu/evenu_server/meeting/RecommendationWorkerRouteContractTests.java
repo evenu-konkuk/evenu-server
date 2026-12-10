@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 class RecommendationWorkerRouteContractTests {
 
 	@Test
-	void doesNotSendUnscheduledRoutesToTheArrivalScoringPipeline() {
+	void doesNotFallbackToKakaoWhenArrivalProviderIsMissing() {
 		var calculations = mock(CalculationService.class);
 		var http = mock(ExternalHttp.class);
 		var ai = mock(AiRecommendationClient.class);
@@ -21,12 +21,14 @@ class RecommendationWorkerRouteContractTests {
 		var kakao = new KakaoTransitClient(http, json, "http://example.test/v2/routing/publictraffic", "stub-key");
 		var worker = new RecommendationWorker(calculations, http, json, ai, kakao, 8, "", "");
 		var ticket = new CalculationService.Ticket(1, 2);
-		when(calculations.claim()).thenReturn(new CalculationService.Work(ticket, "calculation", "{}"));
+		when(calculations.claim()).thenReturn(new CalculationService.Work(ticket, "calculation", """
+				{"meetingId":2,"meetingAt":"2026-12-11T10:00:00Z","purposes":["MEAL"],"origins":[]}
+				"""));
 		when(calculations.acquire(ticket)).thenReturn(true);
 
 		worker.runNext();
 
-		verify(calculations).finish(ticket, null, ErrorCode.ROUTE_SCORING_UNSUPPORTED);
+		verify(calculations).finish(ticket, null, ErrorCode.ROUTE_PROVIDER_UNAVAILABLE);
 		verifyNoInteractions(http, ai);
 	}
 }

@@ -26,15 +26,18 @@ class CalculationService {
 	private final ParticipantService participants;
 	private final JsonMapper json;
 	private final long deadlineSeconds;
+	private final RouteTimeBasis timeBasis;
 	private final MeetingEvents events;
 
 	CalculationService(JdbcTemplate jdbc, MeetingRoomStore rooms, ParticipantService participants, JsonMapper json, MeetingEvents events,
-			@Value("${evenu.calculation.deadline-seconds:300}") long deadlineSeconds) {
+			@Value("${evenu.calculation.deadline-seconds:300}") long deadlineSeconds,
+			@Value("${EVENU_RECOMMENDATION_TIME_BASIS:ARRIVE_BY}") RouteTimeBasis timeBasis) {
 		this.jdbc = jdbc;
 		this.rooms = rooms;
 		this.participants = participants;
 		this.json = json;
 		this.deadlineSeconds = deadlineSeconds;
+		this.timeBasis = timeBasis;
 		this.events = events;
 	}
 
@@ -67,7 +70,7 @@ class CalculationService {
 		var purposes = jdbc.queryForList("SELECT purpose FROM meeting_purposes WHERE meeting_id = ? ORDER BY purpose",
 				String.class, meetingId);
 		String id = UUID.randomUUID().toString();
-		var snapshot = new Snapshot(meetingId, room.meetingAt().toString(), purposes, origins);
+		var snapshot = new Snapshot(meetingId, room.meetingAt().toString(), purposes, origins, timeBasis);
 		jdbc.update("""
 				INSERT INTO meeting_calculations (calculation_id, meeting_id, status, stage, snapshot, deadline_at)
 				VALUES (?, ?, 'RUNNING', 'CHECKING_ORIGINS', ?, ?)
@@ -115,7 +118,11 @@ class CalculationService {
 		if (room.needsRecalculation()) {
 			throw new BusinessException(ErrorCode.RECOMMENDATIONS_STALE);
 		}
-		return json.readTree(latest.result());
+		var result = (tools.jackson.databind.node.ObjectNode) json.readTree(latest.result());
+		if (!result.hasNonNull("time_basis")) {
+			result.put("time_basis", RouteTimeBasis.ARRIVE_BY.name());
+		}
+		return result;
 	}
 
 	static JsonNode candidate(JsonNode result, String candidateId) {
@@ -254,7 +261,10 @@ class CalculationService {
 			String status, String stage, String message, @JsonProperty("error_code") String errorCode) {
 	}
 
-	record Snapshot(long meetingId, String meetingAt, List<String> purposes, List<UserOrigin> origins) {
+	record Snapshot(long meetingId, String meetingAt, List<String> purposes, List<UserOrigin> origins, RouteTimeBasis timeBasis) {
+		Snapshot {
+			if (timeBasis == null) timeBasis = RouteTimeBasis.ARRIVE_BY;
+		}
 	}
 
 	record UserOrigin(long id, String label, BigDecimal lat, BigDecimal lng) {
