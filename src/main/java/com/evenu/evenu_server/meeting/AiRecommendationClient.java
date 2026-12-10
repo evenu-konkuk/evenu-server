@@ -7,6 +7,7 @@ import com.evenu.evenu_server.external.ExternalHttp;
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -17,13 +18,14 @@ class AiRecommendationClient {
 
 	private final ExternalHttp http;
 	private final String base;
-	private final String token;
+	private static final String DEFAULT_BASE_URL = "https://evenu-ai.onrender.com";
+	private final String apiKey;
 
 	AiRecommendationClient(ExternalHttp http, @Value("${EVENU_AI_BASE_URL:}") String base,
-			@Value("${EVENU_AI_BEARER_TOKEN:}") String token) {
+			@Value("${EVENU_AI_API_KEY:}") String apiKey) {
 		this.http = http;
-		this.base = base.replaceAll("/+$", "");
-		this.token = token;
+		this.base = base.isBlank() ? DEFAULT_BASE_URL : base.strip().replaceAll("/+$", "");
+		this.apiKey = apiKey;
 	}
 
 	JsonNode candidates(Map<String, Object> body) {
@@ -49,16 +51,18 @@ class AiRecommendationClient {
 	}
 
 	private JsonNode read(RestClient.RequestHeadersSpec<?> request) {
-		if (!token.isBlank()) {
-			request.headers(headers -> headers.setBearerAuth(token));
+		if (apiKey.isBlank()) {
+			throw new BusinessException(ErrorCode.AI_AUTHENTICATION_FAILED);
 		}
-		return http.read(request, ErrorCode.AI_SERVER_ERROR, ErrorCode.AI_SERVER_TIMEOUT, ErrorCode.INVALID_AI_RESPONSE);
+		request.header("X-API-KEY", apiKey);
+		return http.read(request.retrieve().onStatus(
+				status -> status.equals(HttpStatus.UNAUTHORIZED) || status.equals(HttpStatus.FORBIDDEN),
+				(sent, response) -> { throw new BusinessException(ErrorCode.AI_AUTHENTICATION_FAILED); }),
+				ErrorCode.AI_SERVER_ERROR, ErrorCode.AI_SERVER_TIMEOUT, ErrorCode.INVALID_AI_RESPONSE,
+				ErrorCode.AI_CONNECTION_FAILED);
 	}
 
 	private URI uri(String path) {
-		if (base.isBlank()) {
-			throw new BusinessException(ErrorCode.AI_SERVER_ERROR);
-		}
 		return URI.create(base + path);
 	}
 

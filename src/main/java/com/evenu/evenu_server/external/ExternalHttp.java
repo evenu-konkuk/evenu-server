@@ -10,6 +10,7 @@ import com.evenu.evenu_server.global.exception.ErrorCode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.UnknownContentTypeException;
@@ -36,8 +37,13 @@ public class ExternalHttp {
 	}
 
 	public JsonNode read(RestClient.RequestHeadersSpec<?> request, ErrorCode failure, ErrorCode timeout, ErrorCode invalid) {
+		return read(request.retrieve(), failure, timeout, invalid, failure);
+	}
+
+	public JsonNode read(RestClient.ResponseSpec request, ErrorCode failure, ErrorCode timeout, ErrorCode invalid,
+			ErrorCode connection) {
 		try {
-			JsonNode response = request.retrieve().body(JsonNode.class);
+			JsonNode response = request.body(JsonNode.class);
 			if (response == null || !response.isObject()) {
 				throw new BusinessException(invalid);
 			}
@@ -56,7 +62,7 @@ public class ExternalHttp {
 					throw new BusinessException(invalid);
 				}
 			}
-			throw new BusinessException(failure);
+			throw new BusinessException(exception instanceof ResourceAccessException ? connection : failure);
 		}
 	}
 }

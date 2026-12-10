@@ -91,6 +91,7 @@ class CalculationApiTests {
 		}
 		String root = "http://127.0.0.1:" + STUB.getAddress().getPort();
 		registry.add("EVENU_AI_BASE_URL", () -> root);
+		registry.add("EVENU_AI_API_KEY", () -> "fixture-ai-key");
 		registry.add("EVENU_ARRIVAL_ROUTE_URL", () -> root + "/routes");
 		registry.add("EVENU_ARRIVAL_ROUTE_DETAIL_URL", () -> root + "/details");
 		registry.add("evenu.kakao-map.transit-url", () -> root + "/v2/routing/publictraffic");
@@ -504,6 +505,11 @@ class CalculationApiTests {
 						"x", "127.1", "y", "37.5", "phone", "sensitive"))));
 			});
 			server.createContext("/ai/v1/candidates", exchange -> {
+				if (!"fixture-ai-key".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"))
+						|| exchange.getRequestHeaders().containsKey("Authorization")) {
+					reply(exchange, 403, Map.of());
+					return;
+				}
 				JsonNode body = read(exchange);
 				candidatesRequest = body;
 				if ("ai_timeout".equals(mode)) {
@@ -602,6 +608,11 @@ class CalculationApiTests {
 				reply(exchange, 200, route);
 			});
 			server.createContext("/ai/v1/recommend", exchange -> {
+				if (!"fixture-ai-key".equals(exchange.getRequestHeaders().getFirst("X-API-KEY"))
+						|| exchange.getRequestHeaders().containsKey("Authorization")) {
+					reply(exchange, 403, Map.of());
+					return;
+				}
 				JsonNode body = read(exchange);
 				recommendRequest = body;
 				if ("rank_timeout".equals(mode)) {

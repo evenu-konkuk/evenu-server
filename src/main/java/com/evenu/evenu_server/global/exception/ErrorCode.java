@@ -31,6 +31,8 @@ public enum ErrorCode {
 	RECOMMENDATIONS_STALE(HttpStatus.CONFLICT, "현재 입력이 변경되어 다시 계산해야 합니다."),
 	NO_AVAILABLE_CANDIDATE(HttpStatus.UNPROCESSABLE_CONTENT, "계산 가능한 후보 장소가 없습니다."),
 	NO_CANDIDATES(HttpStatus.UNPROCESSABLE_CONTENT, "AI가 선택한 후보 장소가 없습니다."),
+	AI_AUTHENTICATION_FAILED(HttpStatus.BAD_GATEWAY, "AI 서버 인증에 실패했습니다."),
+	AI_CONNECTION_FAILED(HttpStatus.BAD_GATEWAY, "AI 서버에 연결할 수 없습니다."),
 	AI_SERVER_ERROR(HttpStatus.BAD_GATEWAY, "AI 서버를 호출할 수 없습니다."),
 	AI_SERVER_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 서버 응답 시간이 초과되었습니다."),
 	INVALID_AI_RESPONSE(HttpStatus.BAD_GATEWAY, "AI 서버의 응답이 올바르지 않습니다."),
