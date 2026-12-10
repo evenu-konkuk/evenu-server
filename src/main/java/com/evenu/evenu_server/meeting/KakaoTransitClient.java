@@ -1,0 +1,120 @@
+package com.evenu.evenu_server.meeting;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import com.evenu.evenu_server.external.ExternalHttp;
+import com.evenu.evenu_server.global.exception.BusinessException;
+import com.evenu.evenu_server.global.exception.ErrorCode;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@Component
+class KakaoTransitClient {
+
+	private final ExternalHttp http;
+	private final JsonMapper json;
+	private final String endpoint;
+	private final String key;
+
+	KakaoTransitClient(ExternalHttp http, JsonMapper json,
+			@Value("${evenu.kakao-map.transit-url:https://dapi.kakao.com/v2/routing/publictraffic}") String endpoint,
+			@Value("${KAKAO_MAP_REST_API_KEY:}") String key) {
+		this.http = http;
+		this.json = json;
+		this.endpoint = endpoint;
+		this.key = key;
+	}
+
+	boolean configured() {
+		return !key.isBlank();
+	}
+
+	ObjectNode route(BigDecimal fromLat, BigDecimal fromLng, BigDecimal toLat, BigDecimal toLng) {
+		if (!configured()) {
+			throw new BusinessException(ErrorCode.ROUTE_DETAIL_UNAVAILABLE, "카카오맵 대중교통 REST 키가 설정되지 않았습니다.");
+		}
+		var uri = UriComponentsBuilder.fromUriString(endpoint)
+				.queryParam("start_x", fromLng.toPlainString()).queryParam("start_y", fromLat.toPlainString())
+				.queryParam("end_x", toLng.toPlainString()).queryParam("end_y", toLat.toPlainString())
+				.build().toUri();
+		var raw = http.read(http.client().get().uri(uri).header("Authorization", "KakaoAK " + key),
+				ErrorCode.KAKAO_TRANSIT_API_ERROR, ErrorCode.ROUTE_API_TIMEOUT);
+		return project(raw);
+	}
+
+	private ObjectNode project(JsonNode raw) {
+		String status = raw.path("status").asString("");
+		var route = json.createObjectNode();
+		if (List.of("NO_RESULTS", "STARTNODES_NULL", "ENDNODES_NULL", "EQUAL_POINTS").contains(status)) {
+			return route.put("status", "no_route");
+		}
+		var options = raw.path("routes");
+		if (!"OK".equals(status) || !options.isArray() || options.isEmpty()) {
+			throw invalid();
+		}
+		var first = options.get(0);
+		var summary = first.path("properties");
+		var steps = first.path("steps");
+		if (!steps.isArray() || steps.isEmpty()) {
+			throw invalid();
+		}
+
+		route.put("status", "ok");
+		route.put("distance_m", nonnegative(summary, "totalDistance"));
+		route.put("total_time_min", minutes(nonnegative(summary, "totalTime")));
+		route.put("transfer_count", nonnegative(summary, "transfers"));
+		var fare = summary.path("fare").path("value");
+		if (fare.isIntegralNumber() && fare.canConvertToInt() && fare.intValue() >= 0) {
+			route.put("fare", fare.intValue());
+		}
+
+		long walking = 0;
+		long riding = 0;
+		var segments = route.putArray("segments");
+		for (JsonNode rawStep : steps) {
+			var step = rawStep.path("properties");
+			String type = step.path("type").asString("");
+			int seconds = nonnegative(step, "time");
+			switch (type) {
+				case "WALKING" -> walking += seconds;
+				case "BUS", "SUBWAY" -> riding += seconds;
+				default -> throw invalid();
+			}
+			var segment = segments.addObject().put("type", "WALKING".equals(type) ? "WALK" : type)
+					.put("duration_min", minutes(seconds)).put("distance_m", nonnegative(step, "distance"));
+			var vehicle = step.path("vehicles").path(0).path("name");
+			var stops = step.path("stops");
+			copyText(segment, "line", vehicle);
+			copyText(segment, "from", stops.path(0).path("name"));
+			copyText(segment, "to", stops.path(stops.size() - 1).path("name"));
+		}
+		return route.put("walking_time_min", minutes(walking)).put("moving_time_min", minutes(riding));
+	}
+
+	private static void copyText(ObjectNode node, String name, JsonNode value) {
+		if (value.isString()) {
+			node.set(name, value);
+		}
+	}
+
+	private static int nonnegative(JsonNode node, String field) {
+		var value = node.path(field);
+		if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0) {
+			throw invalid();
+		}
+		return value.intValue();
+	}
+
+	private static BigDecimal minutes(long seconds) {
+		return BigDecimal.valueOf(seconds).divide(BigDecimal.valueOf(60), 2, java.math.RoundingMode.HALF_UP);
+	}
+
+	private static BusinessException invalid() {
+		return new BusinessException(ErrorCode.KAKAO_TRANSIT_API_ERROR);
+	}
+}

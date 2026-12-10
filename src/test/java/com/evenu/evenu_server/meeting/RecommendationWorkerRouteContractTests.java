@@ -1,0 +1,32 @@
+package com.evenu.evenu_server.meeting;
+
+import com.evenu.evenu_server.external.ExternalHttp;
+import com.evenu.evenu_server.global.exception.ErrorCode;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class RecommendationWorkerRouteContractTests {
+
+	@Test
+	void doesNotSendUnscheduledRoutesToTheArrivalScoringPipeline() {
+		var calculations = mock(CalculationService.class);
+		var http = mock(ExternalHttp.class);
+		var ai = mock(AiRecommendationClient.class);
+		var json = JsonMapper.builder().build();
+		var kakao = new KakaoTransitClient(http, json, "http://example.test/v2/routing/publictraffic", "stub-key");
+		var worker = new RecommendationWorker(calculations, http, json, ai, kakao, 8, "", "");
+		var ticket = new CalculationService.Ticket(1, 2);
+		when(calculations.claim()).thenReturn(new CalculationService.Work(ticket, "calculation", "{}"));
+		when(calculations.acquire(ticket)).thenReturn(true);
+
+		worker.runNext();
+
+		verify(calculations).finish(ticket, null, ErrorCode.ROUTE_SCORING_UNSUPPORTED);
+		verifyNoInteractions(http, ai);
+	}
+}

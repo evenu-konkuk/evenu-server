@@ -45,18 +45,20 @@ class RecommendationWorker {
 	private final ExternalHttp http;
 	private final JsonMapper json;
 	private final AiRecommendationClient ai;
+	private final KakaoTransitClient kakaoTransit;
 	private final int maxCandidates;
 	private final String routeUrl;
 	private final String routeKey;
 
 	RecommendationWorker(CalculationService calculations, ExternalHttp http, JsonMapper json,
-			AiRecommendationClient ai, @Value("${EVENU_AI_MAX_CANDIDATES:8}") int maxCandidates,
+			AiRecommendationClient ai, KakaoTransitClient kakaoTransit, @Value("${EVENU_AI_MAX_CANDIDATES:8}") int maxCandidates,
 			@Value("${EVENU_ARRIVAL_ROUTE_URL:}") String routeUrl,
 			@Value("${EVENU_ARRIVAL_ROUTE_API_KEY:}") String routeKey) {
 		this.calculations = calculations;
 		this.http = http;
 		this.json = json;
 		this.ai = ai;
+		this.kakaoTransit = kakaoTransit;
 		if (maxCandidates < 1 || maxCandidates > 40) {
 			throw new IllegalArgumentException("EVENU_AI_MAX_CANDIDATES must be between 1 and 40");
 		}
@@ -90,7 +92,8 @@ class RecommendationWorker {
 
 	private JsonNode calculate(Work work) {
 		if (routeUrl.isBlank()) {
-			throw new BusinessException(ErrorCode.ROUTE_PROVIDER_UNAVAILABLE);
+			throw new BusinessException(kakaoTransit.configured() ? ErrorCode.ROUTE_SCORING_UNSUPPORTED
+					: ErrorCode.ROUTE_PROVIDER_UNAVAILABLE);
 		}
 		Snapshot snapshot = json.readValue(work.snapshot(), Snapshot.class);
 		String meeting = Long.toString(snapshot.meetingId());

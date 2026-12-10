@@ -31,13 +31,16 @@ class CandidateDetails {
 	private final CalculationService calculations;
 	private final ExternalHttp http;
 	private final JsonMapper json;
+	enum TimeBasis { ARRIVE_BY, UNSCHEDULED }
+
+	private final KakaoTransitClient kakaoTransit;
 	private final String detailUrl;
 	private final String routeKey;
 	private final String categoryUrl;
 	private final String mapKey;
 
 	CandidateDetails(JdbcTemplate jdbc, PlatformTransactionManager transactions, ParticipantService participants,
-			CalculationService calculations, ExternalHttp http, JsonMapper json,
+			CalculationService calculations, ExternalHttp http, JsonMapper json, KakaoTransitClient kakaoTransit,
 			@Value("${EVENU_ARRIVAL_ROUTE_DETAIL_URL:}") String detailUrl, @Value("${EVENU_ARRIVAL_ROUTE_API_KEY:}") String routeKey,
 			@Value("${evenu.kakao-map.category-url:https://dapi.kakao.com/v2/local/search/category.json}") String categoryUrl,
 			@Value("${KAKAO_MAP_REST_API_KEY:}") String mapKey) {
@@ -49,12 +52,13 @@ class CandidateDetails {
 		this.http = http;
 		this.json = json;
 		this.detailUrl = detailUrl;
+		this.kakaoTransit = kakaoTransit;
 		this.routeKey = routeKey;
 		this.categoryUrl = categoryUrl;
 		this.mapKey = mapKey;
 	}
 
-	JsonNode routes(long id, String candidateId, Long user, String guest) {
+	JsonNode routes(long id, String candidateId, Long user, String guest, TimeBasis timeBasis) {
 		var plan = read.execute(transaction -> {
 			var candidate = load(id, candidateId, user, guest);
 			var inputs = candidate.candidate().path("participant_times");
@@ -72,13 +76,20 @@ class CandidateDetails {
 			}
 			return new Plan(candidate, origins);
 		});
-		if (detailUrl.isBlank()) throw new BusinessException(ErrorCode.ROUTE_DETAIL_UNAVAILABLE);
+		if (timeBasis == TimeBasis.ARRIVE_BY && detailUrl.isBlank()) throw new BusinessException(ErrorCode.ROUTE_DETAIL_UNAVAILABLE);
 		var out = json.createObjectNode();
 		out.put("candidate_id", candidateId);
 		out.set("place_name", plan.candidate().candidate().path("place_name"));
+		out.put("time_basis", timeBasis.name());
 		var routes = out.putArray("routes");
 		for (Origin origin : plan.origins()) {
-			routes.add(route(plan.candidate(), origin));
+			if (timeBasis == TimeBasis.UNSCHEDULED) {
+				var destination = plan.candidate().candidate();
+				routes.add(kakaoTransit.route(origin.lat(), origin.lng(), destination.path("lat").decimalValue(),
+						destination.path("lng").decimalValue()).put("participant_id", origin.id()).put("label", origin.label()));
+			} else {
+				routes.add(route(plan.candidate(), origin));
+			}
 		}
 		recheck(id, candidateId, user, guest, plan.candidate());
 		return out;

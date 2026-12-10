@@ -69,11 +69,12 @@ class ResultController {
 
 	@GetMapping("/api/v1/meetings/{meetingId}/recommendations/{candidateId}/routes")
 	@Operation(summary="참여자별 경로 상세 조회", tags="Calculation",
-			description="도착 기준 상세 제공자가 없거나 구간을 지원하지 않으면 503을 반환합니다.")
+			description="기본값 ARRIVE_BY는 약속 도착 기준입니다. UNSCHEDULED는 카카오맵 일반 경로이며 약속 시각, 실제 대기시간, 권장 출발 시각을 제공하지 않습니다.")
 	JsonNode routes(@PathVariable("meetingId") long room, @PathVariable("candidateId") String candidate,
+			@RequestParam(name="time_basis", defaultValue="ARRIVE_BY") CandidateDetails.TimeBasis timeBasis,
 			@Parameter(hidden=true) @AuthenticationPrincipal AuthenticatedUser user,
 			@Parameter(hidden=true) @CookieValue(name=GuestIdentity.COOKIE_NAME, required=false) String guest) {
-		return details.routes(room, candidate, id(user), GuestIdentity.hash(guest));
+		return details.routes(room, candidate, id(user), GuestIdentity.hash(guest), timeBasis);
 	}
 
 	@GetMapping("/api/v1/meetings/{meetingId}/recommendations/{candidateId}/nearby")
