@@ -34,7 +34,8 @@ class MeetingReadController {
 	}
 
 	@GetMapping
-	@Operation(summary = "약속방 상세 조회", tags = "Meeting")
+	@Operation(summary = "약속방 상세 조회", tags = "Meeting",
+			description = "해당 약속방 참여자에게 저장된 초대 코드 invite_code를 반환합니다.")
 	@ApiResponse(responseCode = "200", description = "약속방 상세 조회 성공",
 			content = @Content(schema = @Schema(implementation = MeetingDetail.class)))
 	@ApiResponse(responseCode = "403", description = "해당 약속방의 참여자가 아님",

@@ -40,7 +40,7 @@ class MeetingRoomStore {
 					Instant meetingAt = rows.getObject("meeting_at", LocalDateTime.class).toInstant(ZoneOffset.UTC);
 					return new Room(rows.getLong("id"), rows.getLong("host_user_id"), rows.getString("name"),
 							rows.getInt("capacity"), meetingAt, lifecycle.statusAt(rows.getString("status"), meetingAt),
-							rows.getBoolean("needs_recalculation"));
+							rows.getString("invite_code"), rows.getBoolean("needs_recalculation"));
 				}, key);
 	}
 
@@ -53,7 +53,7 @@ class MeetingRoomStore {
 	}
 
 	record Room(long id, long hostUserId, String name, int capacity, Instant meetingAt, MeetingStatus status,
-			boolean needsRecalculation) {
+			String inviteCode, boolean needsRecalculation) {
 
 		Room requireActive() {
 			if (status == MeetingStatus.EXPIRED) {
