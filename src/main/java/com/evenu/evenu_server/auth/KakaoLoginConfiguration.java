@@ -2,6 +2,7 @@ package com.evenu.evenu_server.auth;
 
 import java.io.Serializable;
 import java.net.URI;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,8 @@ import java.util.Map;
 import com.evenu.evenu_server.user.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -16,6 +19,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.oauth2.client.OAuth2LoginConfigurer;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -31,6 +35,8 @@ import org.springframework.security.oauth2.core.user.OAuth2User;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "evenu.kakao", name = "enabled", havingValue = "true")
 class KakaoLoginConfiguration {
+
+	private static final Logger LOG = LoggerFactory.getLogger(KakaoLoginConfiguration.class);
 
 	private final UserRepository users;
 	private final DefaultOAuth2UserService userInfo = new DefaultOAuth2UserService();
@@ -80,7 +86,25 @@ class KakaoLoginConfiguration {
 							.orElseThrow(() -> new OAuth2AuthenticationException("kakao_user_not_registered"));
 				}))
 				.successHandler((request, response, authentication) -> response.sendRedirect(frontendUrl))
-				.failureHandler((request, response, exception) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED));
+				.failureHandler(KakaoLoginConfiguration::authenticationFailed);
+	}
+
+	private static void authenticationFailed(HttpServletRequest request, HttpServletResponse response,
+			AuthenticationException exception) {
+		var cookies = request.getCookies();
+		boolean sessionCookie = cookies != null && Arrays.stream(cookies).anyMatch(cookie -> "SESSION".equals(cookie.getName()));
+		String error = exception instanceof OAuth2AuthenticationException oauth
+				? oauth.getError().getErrorCode() : exception.getClass().getSimpleName();
+		LOG.warn("kakao_oauth_callback_failure error={} scheme={} host={} session_cookie_present={} http_session_present={}",
+				safeField(error, "[A-Za-z0-9_.-]{1,100}"),
+				safeField(request.getScheme(), "[A-Za-z][A-Za-z0-9+.-]{0,15}"),
+				safeField(request.getServerName(), "[A-Za-z0-9.:%\\[\\]-]{1,253}"),
+				sessionCookie, request.getSession(false) != null);
+		response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+	}
+
+	private static String safeField(String value, String pattern) {
+		return value != null && value.matches(pattern) ? value : "invalid";
 	}
 
 	private static String httpUrl(String value, String name) {
