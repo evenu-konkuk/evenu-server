@@ -69,7 +69,7 @@ class ResultController {
 
 	@GetMapping("/api/v1/meetings/{meetingId}/recommendations/{candidateId}/routes")
 	@Operation(summary="참여자별 경로 상세 조회", tags="Calculation",
-			description="응답의 time_basis가 경로 시간 기준입니다. 요청에서 생략하면 저장된 계산 기준을 사용합니다. UNSCHEDULED는 일반 경로 예상 소요시간이며 약속 도착 시각, 대기시간, 권장 출발 시각이 없습니다. UNSCHEDULED 결과에 ARRIVE_BY를 요청하면 422를 반환합니다.")
+			description="응답의 time_basis가 경로 시간 기준입니다. 요청에서 생략하면 저장된 계산 기준을 사용합니다. UNSCHEDULED는 일반 경로 예상 소요시간이며 약속 도착 시각, 대기시간, 권장 출발 시각이 없습니다. 카카오 응답에 도보 단계가 없으면 walking_time_min은 null입니다. unclassified_time_min은 카카오 총 시간에서 단계 시간 합을 초 단위로 뺀 뒤 0 이상으로 제한하고 소수 둘째 자리 분 단위로 반올림한 정보 미제공 시간입니다. 예시 A는 총 33.10분, 지하철 19분, 미분류 14.10분이며 예시 B는 총 36.60분, 지하철 18분, 미분류 18.60분입니다. UNSCHEDULED 결과에 ARRIVE_BY를 요청하면 422를 반환합니다.")
 	JsonNode routes(@PathVariable("meetingId") long room, @PathVariable("candidateId") String candidate,
 			@RequestParam(name="time_basis", required=false) RouteTimeBasis timeBasis,
 			@Parameter(hidden=true) @AuthenticationPrincipal AuthenticatedUser user,

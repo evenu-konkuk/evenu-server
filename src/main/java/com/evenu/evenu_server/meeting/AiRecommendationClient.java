@@ -2,10 +2,13 @@ package com.evenu.evenu_server.meeting;
 
 import java.net.URI;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import com.evenu.evenu_server.external.ExternalHttp;
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -16,9 +19,11 @@ import tools.jackson.databind.JsonNode;
 @Component
 class AiRecommendationClient {
 
+	private static final Logger LOG = LoggerFactory.getLogger(AiRecommendationClient.class);
+	private static final String DEFAULT_BASE_URL = "https://evenu-ai.onrender.com";
+
 	private final ExternalHttp http;
 	private final String base;
-	private static final String DEFAULT_BASE_URL = "https://evenu-ai.onrender.com";
 	private final String apiKey;
 
 	AiRecommendationClient(ExternalHttp http, @Value("${EVENU_AI_BASE_URL:}") String base,
@@ -28,12 +33,12 @@ class AiRecommendationClient {
 		this.apiKey = apiKey;
 	}
 
-	JsonNode candidates(Map<String, Object> body) {
-		return post("/ai/v1/candidates", body, false);
+	JsonNode candidates(String calculationId, Map<String, Object> body) {
+		return post(calculationId, "candidates", body, false);
 	}
 
-	JsonNode recommend(Map<String, Object> body, RouteTimeBasis basis) {
-		return post("/ai/v1/recommend", body, basis == RouteTimeBasis.UNSCHEDULED);
+	JsonNode recommend(String calculationId, Map<String, Object> body, RouteTimeBasis basis) {
+		return post(calculationId, "recommend", body, basis == RouteTimeBasis.UNSCHEDULED);
 	}
 
 	Health health() {
@@ -46,8 +51,30 @@ class AiRecommendationClient {
 		return new Health(version(response, "algorithm_version"), version(response, "weights_version"), count.intValue());
 	}
 
-	private JsonNode post(String path, Map<String, Object> body, boolean unscheduled) {
-		return read(http.client().post().uri(uri(path)).contentType(MediaType.APPLICATION_JSON).body(body), unscheduled);
+	private JsonNode post(String calculationId, String stage, Map<String, Object> body, boolean unscheduled) {
+		long started = System.nanoTime();
+		try {
+			var result = read(http.client().post().uri(uri("/ai/v1/" + stage))
+					.contentType(MediaType.APPLICATION_JSON).body(body), unscheduled);
+			LOG.info("ai_call calculation_id={} stage={} elapsed_ms={} outcome=success", calculationId, stage, elapsedMs(started));
+			return result;
+		} catch (BusinessException exception) {
+			String reason = exception instanceof ExternalHttp.Timeout timeout ? timeout.kind().name() : exception.code().name();
+			logFailure(calculationId, stage, started, exception.code(), reason);
+			throw exception;
+		} catch (RuntimeException exception) {
+			logFailure(calculationId, stage, started, ErrorCode.INTERNAL_SERVER_ERROR, "UNEXPECTED_ERROR");
+			throw exception;
+		}
+	}
+
+	private static void logFailure(String calculationId, String stage, long started, ErrorCode code, String reason) {
+		LOG.warn("ai_call calculation_id={} stage={} elapsed_ms={} outcome=failure error_code={} reason={}",
+				calculationId, stage, elapsedMs(started), code, reason);
+	}
+
+	private static long elapsedMs(long started) {
+		return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 	}
 
 	private JsonNode read(RestClient.RequestHeadersSpec<?> request, boolean unscheduled) {

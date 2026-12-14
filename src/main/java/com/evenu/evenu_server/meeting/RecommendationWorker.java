@@ -104,7 +104,7 @@ class RecommendationWorker {
 		if (snapshot.origins().size() < 2 || snapshot.origins().size() > 10) {
 			throw new BusinessException(ErrorCode.INVALID_REQUEST);
 		}
-		JsonNode response = ai.candidates(Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
+		JsonNode response = ai.candidates(work.calculationId(), Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
 				"max_candidates", maxCandidates,
 				"users", snapshot.origins().stream().map(origin -> Map.of("user_id", origin.externalId(),
 						"lat", origin.lat(), "lng", origin.lng())).toList()));
@@ -148,7 +148,7 @@ class RecommendationWorker {
 		if (!calculations.stage(work.ticket(), "RANKING")) {
 			return null;
 		}
-		JsonNode ranking = ai.recommend(Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
+		JsonNode ranking = ai.recommend(work.calculationId(), Map.of("meeting_id", meeting, "calculation_id", work.calculationId(),
 				"candidates", routeInputs,
 				"purposes", snapshot.purposes().stream().map(AI_PURPOSE::get).toList(),
 				"options", Map.of("top_k", TOP_K, "include_reason", true)), snapshot.timeBasis());

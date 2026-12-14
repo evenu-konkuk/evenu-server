@@ -288,6 +288,49 @@ class CalculationApiTests {
 				.andExpect(jsonPath("$.error_code").value("RECOMMENDATIONS_STALE"));
 	}
 
+	@Test
+	void unscheduledDetailDistinguishesMissingWalkingStepsFromReportedZero() throws Exception {
+		var fixture = room(2);
+		await(fixture, startUnscheduled(fixture), "COMPLETED");
+
+		mode = "kakao_subway_only";
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.routes[0].total_time_min").value(33.10))
+				.andExpect(jsonPath("$.routes[0].moving_time_min").value(19))
+				.andExpect(jsonPath("$.routes[0].unclassified_time_min").value(14.10))
+				.andExpect(jsonPath("$.routes[0].walking_time_min").hasJsonPath())
+				.andExpect(jsonPath("$.routes[0].walking_time_min").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.routes[0].segments.length()").value(1))
+				.andExpect(jsonPath("$.routes[0].segments[0].type").value("SUBWAY"))
+				.andExpect(jsonPath("$.routes[0].segments[0].duration_min").value(19));
+
+		mode = "kakao_subway_only_b";
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.routes[0].total_time_min").value(36.60))
+				.andExpect(jsonPath("$.routes[0].segments[0].duration_min").value(18))
+				.andExpect(jsonPath("$.routes[0].unclassified_time_min").value(18.60))
+				.andExpect(jsonPath("$.routes[0].walking_time_min").value(org.hamcrest.Matchers.nullValue()));
+
+		mode = "kakao_zero_walk";
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.routes[0].walking_time_min").value(0))
+				.andExpect(jsonPath("$.routes[0].segments[0].type").value("SUBWAY"))
+				.andExpect(jsonPath("$.routes[0].segments[1].type").value("WALK"))
+				.andExpect(jsonPath("$.routes[0].segments[1].duration_min").value(0));
+	}
+
+	@Test
+	void unclassifiedTimeUsesRawSecondsAndClampsNegativeDifferences() throws Exception {
+		var fixture = room(2);
+		await(fixture, startUnscheduled(fixture), "COMPLETED");
+		mode = "kakao_rounding";
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.routes[0].unclassified_time_min").value(0.02));
+		mode = "kakao_inconsistent_total";
+		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.routes[0].unclassified_time_min").value(0));
+	}
+
 	@ParameterizedTest
 	@CsvSource({
 		"kakao_auth, KAKAO_TRANSIT_AUTHENTICATION_FAILED",
@@ -637,6 +680,26 @@ class CalculationApiTests {
 				}
 				if ("kakao_no_route".equals(mode)) {
 					reply(exchange, 200, Map.of("status", "NO_RESULTS"));
+					return;
+				}
+				if (mode.startsWith("kakao_subway_only") || "kakao_zero_walk".equals(mode)) {
+					boolean secondExample = "kakao_subway_only_b".equals(mode);
+					var steps = new ArrayList<Map<String, Object>>();
+					steps.add(Map.of("properties", Map.of("type", "SUBWAY", "time", secondExample ? 1080 : 1140, "distance", 5000)));
+					if ("kakao_zero_walk".equals(mode)) {
+						steps.add(Map.of("properties", Map.of("type", "WALKING", "time", 0, "distance", 0)));
+					}
+					reply(exchange, 200, Map.of("status", "OK", "routes", java.util.List.of(Map.of(
+							"properties", Map.of("type", "SUBWAY", "totalTime", secondExample ? 2196 : 1986, "totalDistance", 5000, "transfers", 0),
+							"steps", steps))));
+					return;
+				}
+				if ("kakao_rounding".equals(mode) || "kakao_inconsistent_total".equals(mode)) {
+					var step = Map.of("properties", Map.of("type", "SUBWAY", "time", 1, "distance", 10));
+					reply(exchange, 200, Map.of("status", "OK", "routes", java.util.List.of(Map.of(
+							"properties", Map.of("type", "SUBWAY", "totalTime", "kakao_rounding".equals(mode) ? 3 : 1,
+									"totalDistance", 20, "transfers", 0),
+							"steps", java.util.List.of(step, step)))));
 					return;
 				}
 				String walkingSeconds = mode.startsWith("unscheduled") ? "241" : "240";

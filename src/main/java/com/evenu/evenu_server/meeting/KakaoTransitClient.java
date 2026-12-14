@@ -81,6 +81,7 @@ class KakaoTransitClient {
 		}
 
 		long walking = 0;
+		boolean hasWalkingStep = false;
 		long riding = 0;
 		var segments = route.putArray("segments");
 		for (JsonNode rawStep : steps) {
@@ -88,7 +89,10 @@ class KakaoTransitClient {
 			String type = step.path("type").asString("");
 			int seconds = nonnegative(step, "time");
 			switch (type) {
-				case "WALKING" -> walking += seconds;
+				case "WALKING" -> {
+					hasWalkingStep = true;
+					walking += seconds;
+				}
 				case "BUS", "SUBWAY" -> riding += seconds;
 				default -> throw invalid();
 			}
@@ -100,7 +104,13 @@ class KakaoTransitClient {
 			copyText(segment, "from", stops.path(0).path("name"));
 			copyText(segment, "to", stops.path(stops.size() - 1).path("name"));
 		}
-		route.put("walking_time_min", minutes(walking)).put("moving_time_min", minutes(riding));
+		if (hasWalkingStep) {
+			route.put("walking_time_min", minutes(walking));
+		} else {
+			route.putNull("walking_time_min");
+		}
+		route.put("moving_time_min", minutes(riding));
+		route.put("unclassified_time_min", minutes(Math.max(0L, total - (walking + riding))));
 		return new TransitRoute(new Summary(distance, total, transfers, walking, riding), route);
 	}
 
