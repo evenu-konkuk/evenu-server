@@ -16,6 +16,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -54,6 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@ExtendWith(OutputCaptureExtension.class)
 class KakaoLoginTests {
 
 	private static final String AUTHORIZE = "/oauth2/authorization/kakao";
@@ -215,7 +219,20 @@ class KakaoLoginTests {
 	}
 
 	@Test
-	void invalidStateAndCancelledAuthorizationDoNotExchangeCode() throws Exception {
+	void callback401ReportsCookieWithoutSession(CapturedOutput output) throws Exception {
+		mvc.perform(get("https://evenu-web.vercel.app" + CALLBACK)
+						.cookie(new jakarta.servlet.http.Cookie("SESSION", "private-cookie-fixture"))
+						.param("state", "private-state-fixture").param("code", "private-code-fixture"))
+				.andExpect(status().isUnauthorized()).andExpect(content().string(""))
+				.andExpect(result -> assertThat(result.getRequest().getSession(false)).isNull());
+
+		assertThat(output.getAll()).contains("kakao_oauth_callback_failure error=authorization_request_not_found"
+						+ " scheme=https host=evenu-web.vercel.app session_cookie_present=true http_session_present=false")
+				.doesNotContain("private-cookie-fixture", "private-state-fixture", "private-code-fixture");
+	}
+
+	@Test
+	void invalidStateAndCancelledAuthorizationDoNotExchangeCode(CapturedOutput output) throws Exception {
 		int before = TOKEN_REQUESTS.get();
 		Authorization invalid = startLogin();
 		callback(invalid, "wrong-state", "valid-code").andExpect(status().isUnauthorized());
@@ -228,6 +245,9 @@ class KakaoLoginTests {
 				.andExpect(content().string(""));
 		assertAnonymous(cancelled.session());
 		assertThat(TOKEN_REQUESTS.get()).isEqualTo(before);
+		assertThat(output.getAll()).contains("error=access_denied scheme=http host=localhost"
+						+ " session_cookie_present=false http_session_present=true")
+				.doesNotContain("provider details", "wrong-state", "valid-code", cancelled.state(), cancelled.session().getId());
 	}
 
 	@Test
