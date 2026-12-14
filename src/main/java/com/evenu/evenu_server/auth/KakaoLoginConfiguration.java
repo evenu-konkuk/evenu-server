@@ -31,6 +31,7 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.web.util.UriComponentsBuilder;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "evenu.kakao", name = "enabled", havingValue = "true")
@@ -83,10 +84,21 @@ class KakaoLoginConfiguration {
 					}
 					return users.findByKakaoUserId(kakaoId)
 							.map(user -> new KakaoPrincipal(user.getId(), user.getSessionVersion()))
-							.orElseThrow(() -> new OAuth2AuthenticationException("kakao_user_not_registered"));
+							.orElseThrow(() -> new KakaoSignup.Required(kakaoId, kakaoUser.getAttribute("kakao_account")));
 				}))
-				.successHandler((request, response, authentication) -> response.sendRedirect(frontendUrl))
-				.failureHandler(KakaoLoginConfiguration::authenticationFailed);
+				.successHandler((request, response, authentication) -> {
+					KakaoSignup.clear(request);
+					response.sendRedirect(frontendUrl);
+				})
+				.failureHandler((request, response, exception) -> {
+					if (exception instanceof KakaoSignup.Required required) {
+						KakaoSignup.begin(request, required);
+						response.sendRedirect(UriComponentsBuilder.fromUriString(frontendUrl)
+								.replaceQueryParam("kakao_signup", "required").build(true).toUriString());
+					} else {
+						authenticationFailed(request, response, exception);
+					}
+				});
 	}
 
 	private static void authenticationFailed(HttpServletRequest request, HttpServletResponse response,
@@ -121,7 +133,7 @@ class KakaoLoginConfiguration {
 		return uri.toASCIIString();
 	}
 
-	private record KakaoPrincipal(long userId, long sessionVersion) implements OAuth2User, AuthenticatedUser, Serializable {
+	record KakaoPrincipal(long userId, long sessionVersion) implements OAuth2User, AuthenticatedUser, Serializable {
 
 		@Override
 		public String loginType() {
