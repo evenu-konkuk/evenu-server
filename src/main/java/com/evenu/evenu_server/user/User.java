@@ -18,10 +18,9 @@ public class User {
 	@Column(nullable = false, length = 10)
 	private String nickname;
 
-	@Column(nullable = false, length = 254)
+	@Column(length = 254)
 	private String email;
 
-	@Column(nullable = false)
 	private String passwordHash;
 
 	@Column(name = "kakao_user_id")
@@ -54,6 +53,12 @@ public class User {
 		this.termsAgreed = termsAgreed;
 		this.privacyAgreed = privacyAgreed;
 		this.locationAgreed = locationAgreed;
+	}
+
+	public static User kakao(long kakaoId, String nickname, boolean terms, boolean privacy, boolean location) {
+		var user = new User(nickname, null, null, terms, privacy, location);
+		user.kakaoUserId = kakaoId;
+		return user;
 	}
 
 	public Long getId() {

@@ -201,20 +201,65 @@ class KakaoLoginTests {
 	}
 
 	@Test
-	void unknownKakaoIdDoesNotCreateOrLinkAnAccountEvenWithMatchingEmail() throws Exception {
+	void unknownKakaoIdRequiresConsentBeforeCreatingASeparateAccount() throws Exception {
+		String signup = "/api/v1/auth/kakao/signup";
 		insertUser("Email user", PROVIDER_EMAIL, null);
 		try {
-			long userCount = jdbc.queryForObject("SELECT COUNT(*) FROM users", Long.class);
+			long originalCount = jdbc.queryForObject("SELECT COUNT(*) FROM users", Long.class);
 			Authorization authorization = startLogin();
-			callback(authorization, authorization.state(), "valid-code")
-					.andExpect(status().isUnauthorized())
-					.andExpect(header().doesNotExist("Location"));
-			assertAnonymous(authorization.session());
-			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users", Long.class)).isEqualTo(userCount);
-			assertThat(jdbc.queryForObject("SELECT kakao_user_id FROM users WHERE email = ?", Long.class, PROVIDER_EMAIL))
-					.isNull();
+			String priorId = authorization.session().getId();
+			var callbackResult = callback(authorization, authorization.state(), "valid-code")
+					.andExpect(redirectedUrl("https://frontend.example.test/login/complete?kakao_signup=required"))
+					.andReturn();
+			var pendingSession = (MockHttpSession) callbackResult.getRequest().getSession(false);
+			assertThat(pendingSession.getId()).isNotEqualTo(priorId);
+			assertAnonymous(pendingSession);
+			assertSessionContainsNoProviderTokens(pendingSession);
+			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users", Long.class)).isEqualTo(originalCount);
+
+			mvc.perform(get(signup)).andExpect(status().isUnauthorized());
+			var profile = tools.jackson.databind.json.JsonMapper.builder().build().readTree(
+					mvc.perform(get(signup).session(pendingSession)).andExpect(status().isOk())
+							.andExpect(jsonPath("$.nickname").value("Provider n"))
+							.andExpect(jsonPath("$.kakao_user_id").doesNotExist())
+							.andReturn().getResponse().getContentAsString());
+			var csrfHeader = profile.path("csrf_header").asString();
+			var csrfToken = profile.path("csrf_token").asString();
+			String agreed = """
+					{"nickname":"My name","agreements":{"terms":true,"privacy":true,"location":false}}
+					""";
+			mvc.perform(post(signup).session(pendingSession).contentType("application/json").content(agreed))
+					.andExpect(status().isForbidden());
+			mvc.perform(post(signup).session(pendingSession).header(csrfHeader, csrfToken).contentType("application/json")
+							.content("""
+									{"agreements":{"terms":true,"privacy":false,"location":false}}
+									"""))
+					.andExpect(status().is(422));
+			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users", Long.class)).isEqualTo(originalCount);
+
+			String pendingId = pendingSession.getId();
+			var completed = mvc.perform(post(signup).session(pendingSession).with(request -> {
+						request.setRequestedSessionId(pendingId);
+						request.setRequestedSessionIdValid(true);
+						return request;
+					}).header(csrfHeader, csrfToken).contentType("application/json").content(agreed))
+					.andExpect(status().isCreated())
+					.andExpect(jsonPath("$.login_type").value("KAKAO"))
+					.andExpect(jsonPath("$.onboarding_required").value(true))
+					.andReturn();
+			var loggedIn = (MockHttpSession) completed.getRequest().getSession(false);
+			assertThat(loggedIn.getId()).isNotEqualTo(pendingId);
+			mvc.perform(get(ME).session(loggedIn)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.authenticated").value(true))
+					.andExpect(jsonPath("$.user.nickname").value("My name"))
+					.andExpect(jsonPath("$.user.email").value(org.hamcrest.Matchers.nullValue()));
+			mvc.perform(post(signup).session(loggedIn).header(csrfHeader, csrfToken)
+							.contentType("application/json").content(agreed))
+					.andExpect(status().isUnauthorized());
+			assertThat(jdbc.queryForObject("SELECT kakao_user_id FROM users WHERE email = ?", Long.class, PROVIDER_EMAIL)).isNull();
+			assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE kakao_user_id=?", Integer.class, KAKAO_ID)).isEqualTo(1);
 		} finally {
-			jdbc.update("DELETE FROM users WHERE email = ?", PROVIDER_EMAIL);
+			jdbc.update("DELETE FROM users WHERE email = ? OR kakao_user_id = ?", PROVIDER_EMAIL, KAKAO_ID);
 		}
 	}
 
@@ -245,9 +290,10 @@ class KakaoLoginTests {
 				.andExpect(content().string(""));
 		assertAnonymous(cancelled.session());
 		assertThat(TOKEN_REQUESTS.get()).isEqualTo(before);
-		assertThat(output.getAll()).contains("error=access_denied scheme=http host=localhost"
-						+ " session_cookie_present=false http_session_present=true")
-				.doesNotContain("provider details", "wrong-state", "valid-code", cancelled.state(), cancelled.session().getId());
+		var callbackLogs = output.getAll().lines().filter(line -> line.contains("kakao_oauth_callback_failure")).toList();
+		assertThat(callbackLogs).anySatisfy(line -> assertThat(line)
+				.endsWith("error=access_denied scheme=http host=localhost session_cookie_present=false http_session_present=true"));
+		assertThat(String.join("\n", callbackLogs)).doesNotContain("provider details", "wrong-state", "valid-code", cancelled.state(), "session_id=");
 	}
 
 	@Test

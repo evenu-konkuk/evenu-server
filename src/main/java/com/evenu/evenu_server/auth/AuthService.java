@@ -57,6 +57,13 @@ class AuthService {
 		return new SignupResult(user.getId(), nickname, email);
 	}
 
+	@Transactional
+	public User signupKakao(long kakaoId, String nickname, SignupRequest.Agreements input) {
+		var agreements = validateAgreements(input);
+		return users.saveAndFlush(User.kakao(kakaoId, CredentialPolicy.nickname(nickname),
+				agreements.terms(), agreements.privacy(), agreements.location()));
+	}
+
 	String normalizeEmail(String input) {
 		String email = input == null ? null : input.strip().toLowerCase(Locale.ROOT);
 		if (!validator.validate(new EmailAddress(email)).isEmpty()) {
