@@ -52,13 +52,22 @@ class InvitationApiTests {
 	void publicInvitationReturnsOnlyTheDocumentedFields() throws Exception {
 		var host = createUser("테스트 방장");
 		var fixture = createMeeting(host, "WAITING", LocalDateTime.of(2099, 1, 1, 15, 30, 15), 4);
+		addParticipant(fixture, createUser("다른 참여자"), "B");
+		jdbc.update("UPDATE meeting_participants SET origin_status='COMPLETED' WHERE meeting_id=? AND label='A'", fixture.id());
+		jdbc.update("""
+				INSERT INTO participant_origins(participant_id, place_name, address, lat, lng)
+				SELECT id, '공개 금지 장소', '공개 금지 주소', 37.5, 127.1
+				FROM meeting_participants WHERE meeting_id=? AND label='A'
+				""", fixture.id());
 		mvc.perform(get(INVITATION, fixture.code()))
 				.andExpect(status().isOk())
 				.andExpect(header().string("Cache-Control", containsString("no-store")))
 				.andExpect(content().json("""
 						{"meeting_id":%d,"meeting_name":"테스트 약속","host_nickname":"테스트 방장",
 						 "meeting_at":"2099-01-02T00:30:15+09:00","purposes":["CAFE","MEAL"],
-						 "participant_count":1,"capacity":4,"status":"WAITING","already_joined":false,"can_join":true}
+						 "participant_count":2,"capacity":4,"status":"WAITING","already_joined":false,"can_join":true,
+						 "participants":[{"label":"A","nickname":"테스트 방장","origin_status":"COMPLETED"},
+						 {"label":"B","nickname":"다른 참여자","origin_status":"PENDING"}]}
 						""".formatted(fixture.id()), JsonCompareMode.STRICT));
 	}
 
@@ -132,7 +141,9 @@ class InvitationApiTests {
 
 	@Test
 	void publishesInvitationInOpenApi() throws Exception {
-		mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+		mvc.perform(get("http://evenu-proxy.test/v3/api-docs")
+						.header("X-Forwarded-Proto", "https").header("X-Forwarded-Host", "evenu-proxy.test"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.servers[0].url").value("/"))
 				.andExpect(jsonPath("$.paths['" + INVITATION + "'].get.tags[0]").value("Invitation"))
 				.andExpect(jsonPath("$.paths['" + INVITATION + "'].get.responses['200']").exists())
 				.andExpect(jsonPath("$.paths['" + INVITATION + "'].get.responses['404']").exists())

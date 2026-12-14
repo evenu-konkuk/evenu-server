@@ -44,7 +44,7 @@ class InvitationController {
 	}
 
 	@GetMapping("/{inviteCode}")
-	@Operation(summary = "초대 정보 조회", description = "로그인 없이 조회할 수 있습니다.")
+	@Operation(summary = "초대 정보 조회", description = "로그인 없이 참여자 라벨, 닉네임, 출발지 입력 상태를 조회할 수 있습니다. 만료된 약속의 참여자 배열은 비어 있습니다.")
 	@ApiResponse(responseCode = "200", description = "초대 정보 조회 성공",
 			content = @Content(schema = @Schema(implementation = InvitationDetail.class)))
 	@ApiResponse(responseCode = "404", description = "초대 코드가 유효하지 않거나 약속방이 삭제됨",
@@ -130,6 +130,8 @@ class InvitationController {
 			@JsonProperty("already_joined") @Schema(description = "현재 로그인 세션 또는 비회원 쿠키로 확인한 참여 여부입니다.")
 			boolean alreadyJoined,
 			@JsonProperty("can_join") @Schema(description = "현재 요청자가 신규로 참여할 수 있는지 나타냅니다.")
-			boolean canJoin) {
+			boolean canJoin, List<InvitationParticipant> participants) {
+	}
+	record InvitationParticipant(String label, String nickname, @JsonProperty("origin_status") String originStatus) {
 	}
 }

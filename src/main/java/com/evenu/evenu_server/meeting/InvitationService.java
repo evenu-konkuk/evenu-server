@@ -12,9 +12,11 @@ import java.util.List;
 import com.evenu.evenu_server.global.exception.BusinessException;
 import com.evenu.evenu_server.global.exception.ErrorCode;
 import com.evenu.evenu_server.meeting.InvitationController.InvitationDetail;
+import com.evenu.evenu_server.meeting.InvitationController.InvitationParticipant;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class InvitationService {
@@ -27,8 +29,9 @@ class InvitationService {
 		this.lifecycle = lifecycle;
 	}
 
-	InvitationDetail detail(String inviteCode, Long userId, String guestHash) {
-		return jdbc.query("""
+	@Transactional(readOnly = true)
+	public InvitationDetail detail(String inviteCode, Long userId, String guestHash) {
+		var detail = jdbc.query("""
 				SELECT m.id, m.name, m.invite_code, COALESCE(host.nickname, '탈퇴한 사용자') AS nickname, m.meeting_at, m.capacity, m.status, purpose.purpose,
 				       (SELECT COUNT(*) FROM meeting_participants p WHERE p.meeting_id = m.id) AS participant_count,
 				       EXISTS (SELECT 1 FROM meeting_participants p
@@ -43,6 +46,18 @@ class InvitationService {
 				""", rows -> {
 			return readDetail(rows, inviteCode);
 		}, new SqlParameterValue(Types.BIGINT, userId), new SqlParameterValue(Types.CHAR, guestHash), inviteCode);
+		if (detail.status() == MeetingStatus.EXPIRED) {
+			return detail;
+		}
+		var participants = jdbc.query("""
+				SELECT label, nickname, origin_status FROM meeting_participants
+				WHERE meeting_id = ? ORDER BY label
+				""", (row, index) -> new InvitationParticipant(row.getString("label"), row.getString("nickname"),
+				row.getString("origin_status")), detail.meetingId());
+		return new InvitationDetail(detail.meetingId(), detail.meetingName(), detail.hostNickname(), detail.meetingAt(),
+				detail.purposes(), participants.size(), detail.capacity(), detail.status(), detail.alreadyJoined(),
+				!detail.alreadyJoined() && participants.size() < detail.capacity() && detail.status().acceptsNewParticipants(),
+				participants);
 	}
 
 	private InvitationDetail readDetail(ResultSet rows, String inviteCode) throws SQLException {
@@ -68,6 +83,6 @@ class InvitationService {
 			}
 		} while (rows.next());
 		return new InvitationDetail(meetingId, meetingName, hostNickname, lifecycle.displayTime(meetingAt),
-				List.copyOf(purposes), participantCount, capacity, status, alreadyJoined, canJoin);
+				List.copyOf(purposes), participantCount, capacity, status, alreadyJoined, canJoin, List.of());
 	}
 }
