@@ -36,7 +36,7 @@ class MemberMeetingController {
 
 	@GetMapping
 	@Operation(summary = "내 약속 목록", tags = "Meeting",
-			description = "예정 약속은 약속 시각 오름차순, 지난 약속은 내림차순입니다. 만료 항목의 ID와 인원은 생략합니다.")
+			description = "예정 약속은 약속 시각 오름차순, 지난 약속은 내림차순입니다. 만료되지 않은 예정 항목에는 저장된 invite_code를 반환합니다. 만료 항목의 ID와 인원은 생략합니다.")
 	MeetingList list(@RequestParam(name = "type", required = false)
 			@Parameter(required = true, schema = @Schema(allowableValues = {"UPCOMING", "PAST"})) String type,
 			@Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser principal) {
@@ -56,7 +56,7 @@ class MemberMeetingController {
 		String timeCondition = upcoming ? "m.meeting_at > ? ORDER BY m.meeting_at ASC, m.id"
 				: "m.meeting_at <= ? ORDER BY m.meeting_at DESC, m.id";
 		List<MeetingItem> meetings = jdbc.query("""
-				SELECT m.id, m.name, m.meeting_at, m.status, m.confirmed_place_name,
+				SELECT m.id, m.name, m.meeting_at, m.status, m.confirmed_place_name, m.invite_code,
 				       (SELECT COUNT(*) FROM meeting_participants p WHERE p.meeting_id = m.id) AS participant_count
 				FROM meetings m
 				WHERE m.status <> 'DELETED'
@@ -69,7 +69,7 @@ class MemberMeetingController {
 			boolean archived = status == MeetingStatus.EXPIRED;
 			return new MeetingItem(archived ? null : row.getLong("id"), row.getString("name"),
 					lifecycle.displayTime(meetingAt), archived ? null : row.getInt("participant_count"),
-					status, row.getString("confirmed_place_name"));
+					status, row.getString("confirmed_place_name"), upcoming && !archived ? row.getString("invite_code") : null);
 		}, userId, userId, LocalDateTime.ofInstant(now, ZoneOffset.UTC));
 		return new MeetingList(meetings);
 	}
@@ -82,6 +82,8 @@ class MemberMeetingController {
 			@JsonProperty("meeting_at") OffsetDateTime meetingAt,
 			@JsonProperty("participant_count") @JsonInclude(JsonInclude.Include.NON_NULL) Integer participantCount,
 			MeetingStatus status,
-			@JsonProperty("confirmed_place_name") @JsonInclude(JsonInclude.Include.ALWAYS) String confirmedPlaceName) {
+			@JsonProperty("confirmed_place_name") @JsonInclude(JsonInclude.Include.ALWAYS) String confirmedPlaceName,
+			@JsonProperty("invite_code") @JsonInclude(JsonInclude.Include.NON_NULL)
+			@Schema(description = "만료되지 않은 UPCOMING 항목의 기존 초대 코드") String inviteCode) {
 	}
 }

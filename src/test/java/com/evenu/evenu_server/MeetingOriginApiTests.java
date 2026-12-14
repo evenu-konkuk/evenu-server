@@ -186,6 +186,7 @@ class MeetingOriginApiTests {
 		var later = meeting(owner, "나중 약속", 4);
 		var near = meeting(other, "가까운 약속", 2);
 		mvc.perform(post(INVITATION + "/participants/user", near.code()).session(owner)).andExpect(status().isCreated());
+		jdbc.update("UPDATE meetings SET status='RESULT', capacity=2 WHERE id=?", near.id());
 		meeting(other, "다른 약속", 1);
 		var old = meeting(owner, "지난 약속", 2);
 		setTimeAndState(old, "CONFIRMED", -1);
@@ -200,15 +201,20 @@ class MeetingOriginApiTests {
 		mvc.perform(get(MINE).session(owner).param("type", "UPCOMING")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.meetings.length()").value(2))
 				.andExpect(jsonPath("$.meetings[0].meeting_id").value(near.id()))
+				.andExpect(jsonPath("$.meetings[0].status").value("RESULT"))
+				.andExpect(jsonPath("$.meetings[0].invite_code").value(near.code()))
 				.andExpect(jsonPath("$.meetings[0].participant_count").value(2))
 				.andExpect(jsonPath("$.meetings[0].confirmed_place_name").value(nullValue()))
-				.andExpect(jsonPath("$.meetings[1].meeting_id").value(later.id()));
+				.andExpect(jsonPath("$.meetings[1].meeting_id").value(later.id()))
+				.andExpect(jsonPath("$.meetings[1].invite_code").value(later.code()));
 		mvc.perform(get(MINE).session(owner).param("type", "PAST")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.meetings.length()").value(2))
 				.andExpect(jsonPath("$.meetings[0].meeting_id").value(old.id()))
 				.andExpect(jsonPath("$.meetings[0].status").value("PAST"))
+				.andExpect(jsonPath("$.meetings[0].invite_code").doesNotExist())
 				.andExpect(jsonPath("$.meetings[1].status").value("EXPIRED"))
 				.andExpect(jsonPath("$.meetings[1].meeting_id").doesNotExist())
+				.andExpect(jsonPath("$.meetings[1].invite_code").doesNotExist())
 				.andExpect(jsonPath("$.meetings[1].participant_count").doesNotExist())
 				.andExpect(jsonPath("$.meetings[1].confirmed_place_name").value("확정 장소"));
 		mvc.perform(get(MEETING, archive.id()).session(owner)).andExpect(status().isGone());
@@ -220,7 +226,9 @@ class MeetingOriginApiTests {
 				.andExpect(jsonPath("$.paths['" + ORIGINS + "'].post.responses['201']").exists())
 				.andExpect(jsonPath("$.paths['" + ORIGINS + "/{originId}'].put.responses['204']").exists())
 				.andExpect(jsonPath("$.paths['" + OWN_ORIGIN + "'].put.tags[0]").value("Participant"))
-				.andExpect(jsonPath("$.paths['" + MINE + "'].get.tags[0]").value("Meeting"));
+				.andExpect(jsonPath("$.paths['" + MINE + "'].get.tags[0]").value("Meeting"))
+				.andExpect(jsonPath("$.components.schemas.MeetingItem.properties.invite_code.type").value("string"))
+				.andExpect(jsonPath("$.components.schemas.MeetingDetail.properties.invite_code.type").value("string"));
 	}
 
 	private long registerConcurrently(CountDownLatch latch, MockHttpSession session, String label) throws Exception {

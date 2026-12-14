@@ -78,7 +78,7 @@ class ParticipantService {
 				""", String.class, meetingId).stream().map(MeetingPurpose::valueOf).toList();
 		long hostParticipantId = summary.participants().stream().filter(ParticipantView::host)
 				.findFirst().orElseThrow().participantId();
-		return new MeetingDetail(room.id(), room.name(), lifecycle.displayTime(room.meetingAt()), purposes, room.capacity(),
+		return new MeetingDetail(room.id(), room.inviteCode(), room.name(), lifecycle.displayTime(room.meetingAt()), purposes, room.capacity(),
 				room.status(), hostParticipantId, summary.participantCount(), summary.originCompletedCount(),
 				room.needsRecalculation(),
 				summary.participants(), confirmedCandidate(meetingId));
@@ -216,7 +216,8 @@ class ParticipantService {
 			@JsonProperty("origin_completed_count") int originCompletedCount, List<ParticipantView> participants) {
 	}
 
-	record MeetingDetail(@JsonProperty("meeting_id") long meetingId, String name,
+	record MeetingDetail(@JsonProperty("meeting_id") long meetingId,
+			@JsonProperty("invite_code") String inviteCode, String name,
 			@JsonProperty("meeting_at") OffsetDateTime meetingAt, List<MeetingPurpose> purposes, int capacity,
 			MeetingStatus status, @JsonProperty("host_participant_id") long hostParticipantId,
 			@JsonProperty("participant_count") int participantCount,

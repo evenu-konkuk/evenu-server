@@ -90,12 +90,17 @@ class MeetingParticipationTests {
 				meeting.hostParticipantId());
 		mvc.perform(get(MEETING, meeting.id()).cookie(browser)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.host_participant_id").value(meeting.hostParticipantId()))
+				.andExpect(jsonPath("$.invite_code").value(meeting.code()))
 				.andExpect(jsonPath("$.needs_recalculation").value(false))
 				.andExpect(jsonPath("$.purposes[0]").value("MEAL"))
 				.andExpect(jsonPath("$.participants[0].origin_place_name").value("서울역"))
 				.andExpect(jsonPath("$.participants[1].origin_place_name").value(org.hamcrest.Matchers.nullValue()));
+		jdbc.update("UPDATE meetings SET status='RESULT', capacity=2 WHERE id=?", meeting.id());
+		mvc.perform(get(MEETING, meeting.id()).cookie(browser)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RESULT"))
+				.andExpect(jsonPath("$.invite_code").value(meeting.code()));
 		mvc.perform(get(PARTICIPANTS, meeting.id()).cookie(browser)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.capacity").value(3))
+				.andExpect(jsonPath("$.capacity").value(2))
 				.andExpect(jsonPath("$.participant_count").value(2))
 				.andExpect(jsonPath("$.origin_completed_count").value(1))
 				.andExpect(jsonPath("$.participants[0].label").value("A"))
@@ -222,9 +227,11 @@ class MeetingParticipationTests {
 			mvc.perform(get(endpoint, meeting.id())).andExpect(status().isForbidden())
 					.andExpect(jsonPath("$.error_code").value("FORBIDDEN"));
 			mvc.perform(get(endpoint, meeting.id()).session(outsider)).andExpect(status().isForbidden())
-					.andExpect(jsonPath("$.participants").doesNotExist());
+					.andExpect(jsonPath("$.participants").doesNotExist())
+					.andExpect(jsonPath("$.invite_code").doesNotExist());
 			mvc.perform(get(endpoint, other.id()).cookie(guest)).andExpect(status().isForbidden())
-					.andExpect(jsonPath("$.participants").doesNotExist());
+					.andExpect(jsonPath("$.participants").doesNotExist())
+					.andExpect(jsonPath("$.invite_code").doesNotExist());
 		}
 		jdbc.update("UPDATE meetings SET status = 'CONFIRMED' WHERE id = ?", meeting.id());
 		guest(meeting, guest, "친구1").andExpect(status().isCreated());
