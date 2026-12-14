@@ -86,10 +86,14 @@ class MeetingParticipationTests {
 		assertThat(count(meeting)).isEqualTo(2);
 
 		jdbc.update("UPDATE meeting_participants SET origin_status = 'COMPLETED' WHERE id = ?", meeting.hostParticipantId());
+		jdbc.update("INSERT INTO participant_origins(participant_id,place_name,address,lat,lng) VALUES (?,'서울역','비공개 주소',37.5,127.1)",
+				meeting.hostParticipantId());
 		mvc.perform(get(MEETING, meeting.id()).cookie(browser)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.host_participant_id").value(meeting.hostParticipantId()))
 				.andExpect(jsonPath("$.needs_recalculation").value(false))
-				.andExpect(jsonPath("$.purposes[0]").value("MEAL"));
+				.andExpect(jsonPath("$.purposes[0]").value("MEAL"))
+				.andExpect(jsonPath("$.participants[0].origin_place_name").value("서울역"))
+				.andExpect(jsonPath("$.participants[1].origin_place_name").value(org.hamcrest.Matchers.nullValue()));
 		mvc.perform(get(PARTICIPANTS, meeting.id()).cookie(browser)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.capacity").value(3))
 				.andExpect(jsonPath("$.participant_count").value(2))
@@ -97,12 +101,15 @@ class MeetingParticipationTests {
 				.andExpect(jsonPath("$.participants[0].label").value("A"))
 				.andExpect(jsonPath("$.participants[0].is_host").value(true))
 				.andExpect(jsonPath("$.participants[0].origin_status").value("COMPLETED"))
+				.andExpect(jsonPath("$.participants[0].origin_place_name").value("서울역"))
+				.andExpect(jsonPath("$.participants[0].address").doesNotExist())
+				.andExpect(jsonPath("$.participants[1].origin_place_name").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$.participants[1].label").value("B"))
 				.andExpect(jsonPath("$.participants[1].nickname").value("친구1"))
 				.andExpect(jsonPath("$.participants[1].is_host").value(false))
 				.andExpect(jsonPath("$.participants[1].origin_status").value("PENDING"))
 				.andExpect(jsonPath("$.participants[1].keys()",
-						containsInAnyOrder("participant_id", "label", "nickname", "is_host", "origin_status")));
+						containsInAnyOrder("participant_id", "label", "nickname", "is_host", "origin_status", "origin_place_name")));
 	}
 
 	@Test
@@ -208,18 +215,24 @@ class MeetingParticipationTests {
 		var guest = visit(meeting);
 		guest(meeting, guest, "친구1").andExpect(status().isCreated());
 		var outsider = login(user("외부인"));
+		jdbc.update("UPDATE meeting_participants SET origin_status='COMPLETED' WHERE id=?", meeting.hostParticipantId());
+		jdbc.update("INSERT INTO participant_origins(participant_id,place_name,address,lat,lng) VALUES (?,'비공개 장소','주소',37.5,127.1)",
+				meeting.hostParticipantId());
 		for (String endpoint : new String[] {MEETING, PARTICIPANTS}) {
 			mvc.perform(get(endpoint, meeting.id())).andExpect(status().isForbidden())
 					.andExpect(jsonPath("$.error_code").value("FORBIDDEN"));
-			mvc.perform(get(endpoint, meeting.id()).session(outsider)).andExpect(status().isForbidden());
-			mvc.perform(get(endpoint, other.id()).cookie(guest)).andExpect(status().isForbidden());
+			mvc.perform(get(endpoint, meeting.id()).session(outsider)).andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.participants").doesNotExist());
+			mvc.perform(get(endpoint, other.id()).cookie(guest)).andExpect(status().isForbidden())
+					.andExpect(jsonPath("$.participants").doesNotExist());
 		}
 		jdbc.update("UPDATE meetings SET status = 'CONFIRMED' WHERE id = ?", meeting.id());
 		guest(meeting, guest, "친구1").andExpect(status().isCreated());
 		var expired = LocalDateTime.now(ZoneOffset.UTC).minusDays(31);
 		jdbc.update("UPDATE meetings SET meeting_at = ? WHERE id = ?", expired, meeting.id());
 		mvc.perform(get(INVITATION, meeting.code()).cookie(guest)).andExpect(status().isOk())
-				.andExpect(jsonPath("$.already_joined").value(false));
+				.andExpect(jsonPath("$.already_joined").value(false))
+				.andExpect(jsonPath("$.participants").isEmpty());
 		mvc.perform(get(PARTICIPANTS, meeting.id()).cookie(guest)).andExpect(status().isGone());
 	}
 

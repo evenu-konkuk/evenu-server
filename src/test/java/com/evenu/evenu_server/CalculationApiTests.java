@@ -268,6 +268,8 @@ class CalculationApiTests {
 		mvc.perform(get(RESULTS + "/hub1/routes", fixture.id()).session(fixture.member())).andExpect(status().isOk())
 				.andExpect(jsonPath("$.time_basis").value("UNSCHEDULED"))
 				.andExpect(jsonPath("$.routes[0].walking_time_min").value(4.02))
+				.andExpect(jsonPath("$.routes[0].segments[0].type").value("WALK"))
+				.andExpect(jsonPath("$.routes[0].segments[0].duration_min").value(4.02))
 				.andExpect(jsonPath("$.routes[0].arrive_at").doesNotExist())
 				.andExpect(jsonPath("$.routes[0].waiting_time").doesNotExist())
 				.andExpect(jsonPath("$.routes[0].recommended_departure_at").doesNotExist());

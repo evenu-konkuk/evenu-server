@@ -186,11 +186,13 @@ class ParticipantService {
 
 	private ParticipantSummary summarize(Room room) {
 		var participants = jdbc.query("""
-				SELECT id, label, nickname, origin_status
-				FROM meeting_participants WHERE meeting_id = ? ORDER BY label
+				SELECT p.id, p.label, p.nickname, p.origin_status, o.place_name
+				FROM meeting_participants p
+				LEFT JOIN participant_origins o ON o.participant_id = p.id AND p.origin_status = 'COMPLETED'
+				WHERE p.meeting_id = ? ORDER BY p.label
 				""", (row, index) -> new ParticipantView(row.getLong("id"), row.getString("label"),
 				row.getString("nickname"), "A".equals(row.getString("label")),
-				row.getString("origin_status")), room.id());
+				row.getString("origin_status"), row.getString("place_name")), room.id());
 		int completed = (int) participants.stream().filter(view -> "COMPLETED".equals(view.originStatus())).count();
 		return new ParticipantSummary(room.capacity(), participants.size(), completed, participants);
 	}
@@ -205,7 +207,9 @@ class ParticipantService {
 	}
 
 	record ParticipantView(@JsonProperty("participant_id") long participantId, String label, String nickname,
-			@JsonProperty("is_host") boolean host, @JsonProperty("origin_status") String originStatus) {
+			@JsonProperty("is_host") boolean host, @JsonProperty("origin_status") String originStatus,
+			@JsonProperty("origin_place_name") @com.fasterxml.jackson.annotation.JsonInclude(
+					com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS) String originPlaceName) {
 	}
 
 	record ParticipantSummary(int capacity, @JsonProperty("participant_count") int participantCount,
