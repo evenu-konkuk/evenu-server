@@ -2,6 +2,7 @@ package com.evenu.evenu_server.external;
 
 import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 
@@ -55,7 +56,8 @@ public class ExternalHttp {
 			for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
 				if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException
 						|| cause instanceof java.util.concurrent.TimeoutException) {
-					throw new BusinessException(timeout);
+					throw new Timeout(timeout, cause instanceof HttpConnectTimeoutException
+							? TimeoutKind.CONNECT_TIMEOUT : TimeoutKind.RESPONSE_TIMEOUT);
 				}
 				if (cause instanceof tools.jackson.core.JacksonException
 						|| cause instanceof org.springframework.http.converter.HttpMessageConversionException) {
@@ -63,6 +65,24 @@ public class ExternalHttp {
 				}
 			}
 			throw new BusinessException(exception instanceof ResourceAccessException ? connection : failure);
+		}
+	}
+
+	public enum TimeoutKind {
+		CONNECT_TIMEOUT,
+		RESPONSE_TIMEOUT
+	}
+
+	public static final class Timeout extends BusinessException {
+		private final TimeoutKind kind;
+
+		private Timeout(ErrorCode code, TimeoutKind kind) {
+			super(code);
+			this.kind = kind;
+		}
+
+		public TimeoutKind kind() {
+			return kind;
 		}
 	}
 }
